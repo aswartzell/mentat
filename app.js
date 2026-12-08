@@ -1,0 +1,758 @@
+/* Mentat: coordinate schedules from Google Calendar free/busy.
+ * Everything runs in the browser. No build step, no backend. */
+(() => {
+  "use strict";
+
+  const SCOPE = "https://www.googleapis.com/auth/calendar.freebusy";
+  const STORE_KEY = "mentat:v1";
+  const TOKEN_KEY = "mentat:token";
+  const CLIENT_ID_KEY = "mentat:clientId";
+  const MIN = 60000;
+  const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+  const $ = (id) => document.getElementById(id);
+  const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+  /* ---------------- Time zone helpers ---------------- */
+
+  const fmtCache = new Map();
+  function partsFormatter(tz) {
+    if (!fmtCache.has(tz)) {
+      fmtCache.set(tz, new Intl.DateTimeFormat("en-US", {
+        timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric",
+        day: "numeric", hour: "numeric", minute: "numeric", second: "numeric",
+      }));
+    }
+    return fmtCache.get(tz);
+  }
+  function partsIn(tz, t) {
+    const out = {};
+    for (const p of partsFormatter(tz).formatToParts(new Date(t))) {
+      if (p.type !== "literal") out[p.type] = Number(p.value);
+    }
+    return out;
+  }
+  function tzOffsetMin(tz, t) {
+    const p = partsIn(tz, t);
+    const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second);
+    return (asUtc - Math.floor(t / 1000) * 1000) / MIN;
+  }
+  /** UTC ms for wall-clock `minutes` after midnight of `dateStr` in `tz`. */
+  function zonedToUtc(dateStr, minutes, tz) {
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const guess = Date.UTC(y, m - 1, d, 0, minutes);
+    const o1 = tzOffsetMin(tz, guess);
+    let t = guess - o1 * MIN;
+    const o2 = tzOffsetMin(tz, t);
+    if (o2 !== o1) t = guess - o2 * MIN;
+    return t;
+  }
+  function addDays(dateStr, n) {
+    const [y, m, d] = dateStr.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+  }
+  function dayOfWeek(dateStr) {
+    const [y, m, d] = dateStr.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  }
+  function todayIn(tz) {
+    const p = partsIn(tz, Date.now());
+    return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+  }
+  const hhmmToMin = (s) => { const [h, m] = (s || "0:0").split(":").map(Number); return h * 60 + (m || 0); };
+  function fmt(t, tz, opts) {
+    return new Intl.DateTimeFormat(undefined, { timeZone: tz, ...opts }).format(new Date(t));
+  }
+  function fmtRange(a, b, tz) {
+    const day = fmt(a, tz, { weekday: "short", month: "short", day: "numeric" });
+    const t = { hour: "numeric", minute: "2-digit" };
+    return `${day}, ${fmt(a, tz, t)} – ${fmt(b, tz, { ...t, timeZoneName: "short" })}`;
+  }
+
+  /* ---------------- Encoding helpers ---------------- */
+
+  function b64e(obj) {
+    const bytes = new TextEncoder().encode(JSON.stringify(obj));
+    let s = "";
+    for (const b of bytes) s += String.fromCharCode(b);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function b64d(str) {
+    let s = str.replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    const bin = atob(s);
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+  }
+  function mergeIntervals(list) {
+    const sorted = list.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+    const out = [];
+    for (const [a, b] of sorted) {
+      const last = out[out.length - 1];
+      if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+      else out.push([a, b]);
+    }
+    return out;
+  }
+
+  /* ---------------- State ---------------- */
+
+  const defaultPlan = () => ({
+    title: "", startDate: todayIn(browserTz), days: 7, workStart: "09:00", workEnd: "17:00",
+    duration: 60, step: 30, tz: browserTz, weekdaysOnly: true, from: "",
+  });
+
+  let state = load();
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(STORE_KEY));
+      if (s && s.plan) return { plan: { ...defaultPlan(), ...s.plan }, people: s.people || [], me: s.me || {} };
+    } catch (_) { /* ignore */ }
+    return { plan: defaultPlan(), people: [], me: {} };
+  }
+  function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+
+  function planWindow(plan = state.plan) {
+    return {
+      start: zonedToUtc(plan.startDate, 0, plan.tz),
+      end: zonedToUtc(addDays(plan.startDate, plan.days), 0, plan.tz),
+    };
+  }
+
+  /* ---------------- Google auth ---------------- */
+
+  let token = null;
+  try {
+    const t = JSON.parse(sessionStorage.getItem(TOKEN_KEY));
+    if (t && t.exp > Date.now() + 60000) token = t;
+  } catch (_) { /* ignore */ }
+
+  function clientId() {
+    const local = localStorage.getItem(CLIENT_ID_KEY);
+    if (local) return local;
+    const cfg = (window.MENTAT_CONFIG || {}).googleClientId || "";
+    return cfg.startsWith("__") ? "" : cfg;
+  }
+  const hasToken = () => !!token && token.exp > Date.now() + 30000;
+
+  function ensureToken() {
+    if (hasToken()) return Promise.resolve(token.value);
+    const id = clientId();
+    if (!id) {
+      showBanner("Google sign-in isn't configured yet. Add an OAuth Client ID in Settings (see the README), or click “Load demo data” to try the app.", "error");
+      return Promise.reject(new Error("no-client-id"));
+    }
+    if (!window.google?.accounts?.oauth2) {
+      showBanner("Google sign-in is still loading. Try again in a moment.", "error");
+      return Promise.reject(new Error("gis-not-loaded"));
+    }
+    return new Promise((resolve, reject) => {
+      const client = google.accounts.oauth2.initTokenClient({
+        client_id: id,
+        scope: SCOPE,
+        callback: (resp) => {
+          if (resp.error) { reject(new Error(resp.error)); return; }
+          token = { value: resp.access_token, exp: Date.now() + Number(resp.expires_in || 3600) * 1000 };
+          sessionStorage.setItem(TOKEN_KEY, JSON.stringify(token));
+          renderAuth();
+          resolve(token.value);
+        },
+        error_callback: (err) => reject(new Error(err?.type || "popup-error")),
+      });
+      client.requestAccessToken({ prompt: "" });
+    });
+  }
+
+  function signOut() {
+    if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token.value, () => {});
+    token = null;
+    sessionStorage.removeItem(TOKEN_KEY);
+    state.people = state.people.filter((p) => p.kind !== "me");
+    save();
+    renderAuth();
+    render();
+  }
+
+  async function freeBusy(ids, tMin, tMax) {
+    const out = {};
+    for (let i = 0; i < ids.length; i += 50) {
+      const res = await fetch("https://www.googleapis.com/calendar/v3/freeBusy", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token.value}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          timeMin: new Date(tMin).toISOString(),
+          timeMax: new Date(tMax).toISOString(),
+          items: ids.slice(i, i + 50).map((id) => ({ id })),
+        }),
+      });
+      if (res.status === 401) {
+        token = null; sessionStorage.removeItem(TOKEN_KEY); renderAuth();
+        throw new Error("Your Google session expired. Sign in again.");
+      }
+      if (!res.ok) {
+        let msg = `Google Calendar returned ${res.status}`;
+        try { msg = (await res.json()).error.message || msg; } catch (_) { /* ignore */ }
+        throw new Error(msg);
+      }
+      Object.assign(out, (await res.json()).calendars || {});
+    }
+    return out;
+  }
+
+  /* ---------------- People ---------------- */
+
+  function upsertPerson(p) {
+    const i = state.people.findIndex((x) => x.id === p.id);
+    if (i >= 0) state.people[i] = { ...state.people[i], ...p };
+    else if (p.kind === "me") state.people.unshift(p);
+    else state.people.push(p);
+  }
+
+  async function refreshAvailability() {
+    const btn = $("refresh-btn");
+    btn.disabled = true;
+    btn.textContent = "Checking…";
+    try {
+      await ensureToken();
+      const { start, end } = planWindow();
+      upsertPerson({ id: "primary", kind: "me", label: state.me.name ? `${state.me.name} (you)` : "You", enabled: true });
+      const targets = state.people.filter((p) => p.kind === "me" || p.kind === "email");
+      targets.forEach((p) => { p.status = "loading"; });
+      renderPeople();
+      const cals = await freeBusy(targets.map((p) => p.id), start, end);
+      for (const p of targets) {
+        const c = cals[p.id];
+        if (!c || (c.errors && c.errors.length)) {
+          const reason = c?.errors?.[0]?.reason;
+          p.status = "error";
+          p.error = reason === "notFound" ? "Can't see this calendar" : (reason || "No data");
+          p.busy = null;
+        } else {
+          p.status = "ok";
+          p.error = "";
+          p.busy = mergeIntervals(c.busy.map((b) => [Date.parse(b.start), Date.parse(b.end)]));
+          p.cover = [start, end];
+        }
+      }
+      hideBanner();
+    } catch (e) {
+      state.people.forEach((p) => { if (p.status === "loading") p.status = ""; });
+      if (e.message !== "no-client-id" && e.message !== "gis-not-loaded") showBanner(e.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Check availability";
+      save();
+      render();
+    }
+  }
+
+  function addEmail(raw) {
+    const emails = raw.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
+    let added = 0;
+    for (const email of emails) {
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { showBanner(`“${email}” doesn't look like an email address.`, "error"); continue; }
+      if (state.people.some((p) => p.id === email)) continue;
+      state.people.push({ id: email, kind: "email", label: email, email, enabled: true, status: "" });
+      added++;
+    }
+    save();
+    render();
+    if (added && hasToken()) refreshAvailability();
+  }
+
+  /* ---------------- Share links ---------------- */
+
+  function baseUrl() { return location.origin + location.pathname; }
+
+  function planPayload() {
+    const p = state.plan;
+    return { t: p.title, s: p.startDate, n: p.days, a: p.workStart, b: p.workEnd, d: p.duration, g: p.step, z: p.tz, w: p.weekdaysOnly ? 1 : 0, f: state.me.name || "" };
+  }
+  function applyPlanPayload(x) {
+    state.plan = {
+      ...state.plan,
+      title: String(x.t || ""), startDate: /^\d{4}-\d{2}-\d{2}$/.test(x.s) ? x.s : state.plan.startDate,
+      days: clamp(Number(x.n) || 7, 1, 31), workStart: x.a || "09:00", workEnd: x.b || "17:00",
+      duration: Number(x.d) || 60, step: Number(x.g) || 30, tz: isValidTz(x.z) ? x.z : browserTz,
+      weekdaysOnly: !!x.w, from: String(x.f || ""),
+    };
+  }
+
+  async function createResponseLink() {
+    const btn = $("share-btn");
+    const name = $("my-name").value.trim();
+    if (!name) { showBanner("Add your name so the organizer knows whose availability this is.", "error"); $("my-name").focus(); return; }
+    btn.disabled = true;
+    try {
+      await ensureToken();
+      const { start, end } = planWindow();
+      const cals = await freeBusy(["primary"], start, end);
+      const busy = mergeIntervals((cals.primary?.busy || []).map((b) => [
+        Math.max(start, Date.parse(b.start)), Math.min(end, Date.parse(b.end)),
+      ]));
+      const s = Math.floor(start / MIN);
+      const enc = busy.map(([a, b]) => `${(Math.floor(a / MIN) - s).toString(36)}.${(Math.ceil(b / MIN) - Math.floor(a / MIN)).toString(36)}`).join(",");
+      const payload = { v: 1, n: name, e: $("my-email").value.trim(), s, d: Math.floor(end / MIN), b: enc };
+      const link = `${baseUrl()}#r=${b64e(payload)}`;
+      $("share-link").value = link;
+      $("share-output").hidden = false;
+      await copy(link);
+      showBanner(`Response link copied: ${busy.length} busy block${busy.length === 1 ? "" : "s"}, no event details. Send it back to ${state.plan.from || "the organizer"}.`);
+    } catch (e) {
+      if (e.message !== "no-client-id" && e.message !== "gis-not-loaded") showBanner(e.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function parseResponse(text) {
+    const m = String(text).match(/#r=([A-Za-z0-9_-]+)/) || String(text).match(/^([A-Za-z0-9_-]{20,})$/);
+    if (!m) throw new Error("That doesn't look like a Mentat response link.");
+    const x = b64d(m[1]);
+    if (x.v !== 1 || !Number.isFinite(x.s) || !Number.isFinite(x.d) || x.d <= x.s) throw new Error("That response link is damaged.");
+    const busy = [];
+    for (const pair of String(x.b || "").split(",").filter(Boolean).slice(0, 5000)) {
+      const [o, l] = pair.split(".").map((v) => parseInt(v, 36));
+      if (Number.isFinite(o) && Number.isFinite(l)) busy.push([(x.s + o) * MIN, (x.s + o + l) * MIN]);
+    }
+    const name = String(x.n || "Someone").slice(0, 80);
+    const email = String(x.e || "").slice(0, 200);
+    return {
+      id: `link:${(email || name).toLowerCase()}`, kind: "link", label: name, email,
+      enabled: true, status: "ok", busy: mergeIntervals(busy), cover: [x.s * MIN, x.d * MIN],
+    };
+  }
+
+  function addResponse(text) {
+    try {
+      const p = parseResponse(text);
+      upsertPerson(p);
+      save();
+      render();
+      showBanner(`Added ${p.label}'s availability.`);
+      return true;
+    } catch (e) {
+      showBanner(e.message, "error");
+      return false;
+    }
+  }
+
+  /* ---------------- Scoring ---------------- */
+
+  function counted() { return state.people.filter((p) => p.enabled && p.status === "ok" && p.busy); }
+
+  function freeIn(p, a, b) {
+    if (!p.cover || a < p.cover[0] || b > p.cover[1]) return null; // unknown
+    for (const [x, y] of p.busy) {
+      if (x >= b) break;
+      if (y > a) return false;
+    }
+    return true;
+  }
+
+  function evaluate(a, b, people) {
+    const free = [], busy = [], unknown = [];
+    for (const p of people) {
+      const f = freeIn(p, a, b);
+      (f === null ? unknown : f ? free : busy).push(p);
+    }
+    return { free, busy, unknown, total: free.length + busy.length };
+  }
+
+  function visibleDays() {
+    const days = [];
+    for (let i = 0; i < state.plan.days; i++) {
+      const d = addDays(state.plan.startDate, i);
+      const dow = dayOfWeek(d);
+      if (state.plan.weekdaysOnly && (dow === 0 || dow === 6)) continue;
+      days.push(d);
+    }
+    return days;
+  }
+
+  function bestTimes(people) {
+    const { workStart, workEnd, step, duration, tz } = state.plan;
+    const ws = hhmmToMin(workStart), we = hhmmToMin(workEnd);
+    const now = Date.now();
+    const cands = [];
+    for (const d of visibleDays()) {
+      for (let m = ws; m + duration <= we; m += step) {
+        const a = zonedToUtc(d, m, tz), b = zonedToUtc(d, m + duration, tz);
+        if (a < now) continue;
+        const r = evaluate(a, b, people);
+        if (r.total === 0 || r.free.length === 0) continue;
+        cands.push({ a, b, ...r });
+      }
+    }
+    cands.sort((x, y) => (y.free.length / y.total) - (x.free.length / x.total) || y.free.length - x.free.length || x.a - y.a);
+    const picked = [];
+    for (const c of cands) {
+      if (picked.length >= 8) break;
+      if (picked.some((p) => c.a < p.b && c.b > p.a)) continue;
+      picked.push(c);
+    }
+    return picked;
+  }
+
+  /* ---------------- Rendering ---------------- */
+
+  function renderAuth() {
+    const signedIn = hasToken();
+    $("signin-btn").hidden = signedIn;
+    $("signout-btn").hidden = !signedIn;
+    $("auth-status").textContent = signedIn ? "Signed in to Google Calendar" : "Not signed in";
+  }
+
+  function renderPlanInputs() {
+    const p = state.plan;
+    $("title").value = p.title;
+    $("start-date").value = p.startDate;
+    $("num-days").value = p.days;
+    $("work-start").value = p.workStart;
+    $("work-end").value = p.workEnd;
+    $("duration").value = String(p.duration);
+    $("step").value = String(p.step);
+    $("timezone").value = p.tz;
+    $("weekdays-only").checked = p.weekdaysOnly;
+    $("my-name").value = state.me.name || "";
+    $("my-email").value = state.me.email || "";
+    $("client-id").value = localStorage.getItem(CLIENT_ID_KEY) || "";
+  }
+
+  function renderPeople() {
+    const ul = $("people");
+    ul.replaceChildren();
+    if (!state.people.length) {
+      const li = document.createElement("li");
+      li.className = "muted";
+      li.textContent = "No one yet. Sign in and click “Check availability” to start with your own calendar.";
+      ul.append(li);
+      return;
+    }
+    for (const p of state.people) {
+      const li = document.createElement("li");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = p.enabled !== false;
+      cb.title = "Include in results";
+      cb.addEventListener("change", () => { p.enabled = cb.checked; save(); render(); });
+      const who = document.createElement("span");
+      who.className = "who";
+      who.textContent = p.label;
+      who.title = p.email || p.label;
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = { me: "you", email: "calendar", link: "link", demo: "demo" }[p.kind] || "";
+      const st = document.createElement("span");
+      st.className = "state" + (p.status === "error" ? " err" : "");
+      st.textContent = p.status === "loading" ? "…" : p.status === "error" ? p.error : p.status === "ok" ? "✓" : "";
+      const x = document.createElement("button");
+      x.className = "x";
+      x.textContent = "×";
+      x.title = "Remove";
+      x.addEventListener("click", () => { state.people = state.people.filter((q) => q !== p); save(); render(); });
+      li.append(cb, who, tag, st, x);
+      ul.append(li);
+    }
+  }
+
+  function shade(free, total) {
+    if (!total) return "s0";
+    if (free === total) return "s4";
+    const f = free / total;
+    return f >= 0.75 ? "s3" : f >= 0.5 ? "s2" : f > 0 ? "s1" : "s0";
+  }
+
+  function renderGrid(people) {
+    const grid = $("grid");
+    grid.replaceChildren();
+    const { workStart, workEnd, step, tz } = state.plan;
+    const ws = hhmmToMin(workStart), we = hhmmToMin(workEnd);
+    const days = visibleDays();
+    if (!days.length || we <= ws) {
+      grid.textContent = "Adjust the plan: there are no hours to show.";
+      return;
+    }
+    grid.style.gridTemplateColumns = `auto repeat(${days.length}, minmax(64px, 1fr))`;
+    grid.append(el("div", "h"));
+    for (const d of days) {
+      const h = el("div", "h");
+      const [, m, dd] = d.split("-").map(Number);
+      h.innerHTML = `${DAY_NAMES[dayOfWeek(d)]}<b>${m}/${dd}</b>`;
+      grid.append(h);
+    }
+    const now = Date.now();
+    for (let m = ws; m < we; m += step) {
+      const t = el("div", "t");
+      if (m % 60 === 0 || step >= 60) {
+        const h = Math.floor(m / 60) % 24, mm = m % 60;
+        t.textContent = `${((h + 11) % 12) + 1}${mm ? ":" + String(mm).padStart(2, "0") : ""}${h < 12 ? "am" : "pm"}`;
+      }
+      grid.append(t);
+      for (const d of days) {
+        const a = zonedToUtc(d, m, tz), b = zonedToUtc(d, Math.min(m + step, we), tz);
+        const r = evaluate(a, b, people);
+        const c = el("div", `c ${shade(r.free.length, r.total)}${b <= now ? " past" : ""}`);
+        c.dataset.a = a;
+        c.dataset.b = b;
+        c.addEventListener("mouseenter", (ev) => showTip(ev, a, b, r));
+        c.addEventListener("mousemove", moveTip);
+        c.addEventListener("mouseleave", hideTip);
+        grid.append(c);
+      }
+    }
+  }
+
+  function renderBest(people) {
+    const ol = $("best");
+    ol.replaceChildren();
+    if (!people.length) {
+      const li = el("li", "empty");
+      li.textContent = "Add people and check availability to see suggested times.";
+      ol.append(li);
+      return;
+    }
+    const list = bestTimes(people);
+    if (!list.length) {
+      const li = el("li", "empty");
+      li.textContent = "No upcoming slot has anyone free. Try more days or longer hours.";
+      ol.append(li);
+      return;
+    }
+    const tz = state.plan.tz;
+    for (const c of list) {
+      const li = document.createElement("li");
+      const when = el("div", "when");
+      when.textContent = fmtRange(c.a, c.b, tz);
+      const score = el("div", "score");
+      score.textContent = c.free.length === c.total
+        ? `Everyone free (${c.total})`
+        : `${c.free.length} of ${c.total} free · busy: ${c.busy.map((p) => p.label).join(", ")}`;
+      if (c.unknown.length) score.textContent += ` · unknown: ${c.unknown.map((p) => p.label).join(", ")}`;
+      const actions = el("div", "actions");
+      const add = el("a", "btn");
+      add.textContent = "Add to Google Calendar";
+      add.href = gcalLink(c);
+      add.target = "_blank";
+      add.rel = "noopener";
+      const cp = el("button", "btn ghost");
+      cp.textContent = "Copy";
+      cp.addEventListener("click", () => copy(fmtRange(c.a, c.b, tz)).then(() => { cp.textContent = "Copied"; }));
+      actions.append(add, cp);
+      li.append(when, score, actions);
+      li.addEventListener("mouseenter", () => highlight(c.a, c.b, true));
+      li.addEventListener("mouseleave", () => highlight(c.a, c.b, false));
+      ol.append(li);
+    }
+  }
+
+  function highlight(a, b, on) {
+    for (const c of $("grid").querySelectorAll(".c")) {
+      if (Number(c.dataset.a) >= a && Number(c.dataset.b) <= b) c.classList.toggle("hl", on);
+    }
+  }
+
+  function gcalLink(c) {
+    const z = (t) => new Date(t).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+    const guests = state.people.filter((p) => p.enabled && p.kind !== "me" && p.email).map((p) => p.email);
+    const q = new URLSearchParams({
+      action: "TEMPLATE", text: state.plan.title || "Meeting", dates: `${z(c.a)}/${z(c.b)}`,
+      details: "Scheduled with Mentat", ctz: state.plan.tz,
+    });
+    if (guests.length) q.set("add", guests.join(","));
+    return `https://calendar.google.com/calendar/render?${q}`;
+  }
+
+  function render() {
+    renderPeople();
+    const people = counted();
+    renderGrid(people);
+    renderBest(people);
+  }
+
+  /* ---------------- Tooltip, banner, misc UI ---------------- */
+
+  function el(tag, cls) { const e = document.createElement(tag); if (cls) e.className = cls; return e; }
+  function showTip(ev, a, b, r) {
+    const tip = $("tooltip");
+    tip.replaceChildren();
+    const h = document.createElement("b");
+    h.textContent = fmtRange(a, b, state.plan.tz);
+    tip.append(h);
+    const line = (label, list) => {
+      if (!list.length) return;
+      const d = document.createElement("div");
+      d.textContent = `${label}: ${list.map((p) => p.label).join(", ")}`;
+      tip.append(d);
+    };
+    if (!r.total && !r.unknown.length) tip.append("No availability loaded yet");
+    line("Free", r.free);
+    line("Busy", r.busy);
+    line("Unknown", r.unknown);
+    tip.hidden = false;
+    moveTip(ev);
+  }
+  function moveTip(ev) {
+    const tip = $("tooltip");
+    const x = Math.min(ev.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
+    tip.style.left = `${x}px`;
+    tip.style.top = `${ev.clientY + 14}px`;
+  }
+  function hideTip() { $("tooltip").hidden = true; }
+
+  function showBanner(text, kind) {
+    const b = $("banner");
+    b.textContent = text;
+    b.className = `banner${kind === "error" ? " error" : ""}`;
+    b.hidden = false;
+  }
+  function hideBanner() { $("banner").hidden = true; }
+
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); } catch (_) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.append(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+  }
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  function isValidTz(tz) { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return !!tz; } catch (_) { return false; } }
+
+  /* ---------------- Demo data ---------------- */
+
+  function loadDemo() {
+    const { start, end } = planWindow();
+    let seed = 7;
+    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const names = ["Ada", "Grace", "Linus", "Margaret"];
+    state.people = state.people.filter((p) => p.kind !== "demo");
+    for (const name of names) {
+      const busy = [];
+      for (let i = 0; i < state.plan.days; i++) {
+        const d = addDays(state.plan.startDate, i);
+        const n = 1 + Math.floor(rand() * 4);
+        for (let k = 0; k < n; k++) {
+          const m = 8 * 60 + Math.floor(rand() * 18) * 30;
+          const len = (1 + Math.floor(rand() * 4)) * 30;
+          busy.push([zonedToUtc(d, m, state.plan.tz), zonedToUtc(d, m + len, state.plan.tz)]);
+        }
+      }
+      state.people.push({ id: `demo:${name}`, kind: "demo", label: name, enabled: true, status: "ok", busy: mergeIntervals(busy), cover: [start, end] });
+    }
+    save();
+    render();
+    showBanner("Loaded demo people with made-up calendars. Remove them from the People list anytime.");
+  }
+
+  /* ---------------- Wiring ---------------- */
+
+  function initTimezones() {
+    const sel = $("timezone");
+    let zones = [];
+    try { zones = Intl.supportedValuesOf("timeZone"); } catch (_) { /* old browser */ }
+    for (const z of [browserTz, state.plan.tz]) if (!zones.includes(z)) zones.unshift(z);
+    for (const z of zones) {
+      const o = document.createElement("option");
+      o.value = z;
+      o.textContent = z.replace(/_/g, " ");
+      sel.append(o);
+    }
+  }
+
+  let refetchTimer = null;
+  function onPlanChange() {
+    const p = state.plan;
+    p.title = $("title").value;
+    p.startDate = $("start-date").value || p.startDate;
+    p.days = clamp(Number($("num-days").value) || 1, 1, 31);
+    p.workStart = $("work-start").value || "09:00";
+    p.workEnd = $("work-end").value || "17:00";
+    p.duration = Number($("duration").value);
+    p.step = Number($("step").value);
+    p.tz = $("timezone").value;
+    p.weekdaysOnly = $("weekdays-only").checked;
+    save();
+    render();
+    // Calendars we query directly can be re-fetched for the new window.
+    if (hasToken() && state.people.some((x) => x.kind === "me" || x.kind === "email")) {
+      clearTimeout(refetchTimer);
+      refetchTimer = setTimeout(refreshAvailability, 600);
+    }
+  }
+
+  function handleHash() {
+    const h = location.hash;
+    if (h.startsWith("#p=")) {
+      try {
+        const x = b64d(h.slice(3));
+        applyPlanPayload(x);
+        save();
+        showBanner(`${x.f ? x.f + " invited you" : "You've been invited"} to share availability${x.t ? ` for “${x.t}”` : ""}. Enter your name below, then click “Create my response link” and send the link back.`);
+        setTimeout(() => $("respond-section").scrollIntoView({ behavior: "smooth" }), 100);
+      } catch (_) { showBanner("That invite link is damaged.", "error"); }
+    } else if (h.startsWith("#r=")) {
+      addResponse(h);
+    }
+    if (h) history.replaceState(null, "", baseUrl());
+  }
+
+  function init() {
+    initTimezones();
+    handleHash();
+    renderPlanInputs();
+    renderAuth();
+    render();
+
+    for (const id of ["title", "start-date", "num-days", "work-start", "work-end", "duration", "step", "timezone", "weekdays-only"]) {
+      $(id).addEventListener("change", onPlanChange);
+    }
+    $("title").addEventListener("input", () => { state.plan.title = $("title").value; save(); });
+    for (const id of ["my-name", "my-email"]) {
+      $(id).addEventListener("input", () => {
+        state.me = { name: $("my-name").value.trim(), email: $("my-email").value.trim() };
+        save();
+      });
+    }
+
+    $("signin-btn").addEventListener("click", () => refreshAvailability());
+    $("signout-btn").addEventListener("click", signOut);
+    $("refresh-btn").addEventListener("click", refreshAvailability);
+    $("add-email-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      addEmail($("email-input").value);
+      $("email-input").value = "";
+    });
+    $("add-link-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (addResponse($("link-input").value.trim())) $("link-input").value = "";
+    });
+    $("copy-invite").addEventListener("click", async () => {
+      const link = `${baseUrl()}#p=${b64e(planPayload())}`;
+      await copy(link);
+      showBanner(state.me.name
+        ? "Invite link copied. Send it to anyone whose calendar you can't see directly."
+        : "Invite link copied. Tip: fill in “Your name” under Share my availability so invitees know who it's from.");
+    });
+    $("share-btn").addEventListener("click", createResponseLink);
+    $("copy-share").addEventListener("click", () => copy($("share-link").value));
+    $("save-client-id").addEventListener("click", () => {
+      const v = $("client-id").value.trim();
+      if (v) localStorage.setItem(CLIENT_ID_KEY, v); else localStorage.removeItem(CLIENT_ID_KEY);
+      showBanner(v ? "Client ID saved in this browser." : "Using the deployed Client ID.");
+    });
+    $("load-demo").addEventListener("click", loadDemo);
+    $("clear-all").addEventListener("click", () => {
+      if (!confirm("Remove all people and reset the plan?")) return;
+      localStorage.removeItem(STORE_KEY);
+      state = { plan: defaultPlan(), people: [], me: {} };
+      renderPlanInputs();
+      render();
+      hideBanner();
+    });
+    window.addEventListener("hashchange", () => { handleHash(); renderPlanInputs(); render(); });
+  }
+
+  init();
+})();

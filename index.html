@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mentat — find a time that works</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%232f6f5e'/><path d='M25 70V30l25 25 25-25v40' stroke='white' stroke-width='10' fill='none' stroke-linejoin='round' stroke-linecap='round'/></svg>" />
+  <script src="config.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">M</span>
+      <div>
+        <h1>Mentat</h1>
+        <p class="tagline">Find a time that works, from everyone's Google Calendar.</p>
+      </div>
+    </div>
+    <div class="auth">
+      <span id="auth-status" class="muted">Not signed in</span>
+      <button id="signin-btn" class="btn primary">Sign in with Google</button>
+      <button id="signout-btn" class="btn ghost" hidden>Sign out</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main class="layout">
+    <aside class="panel">
+      <section>
+        <h2>Plan</h2>
+        <label>Meeting title
+          <input id="title" type="text" placeholder="Team sync" />
+        </label>
+        <div class="row">
+          <label>Start date
+            <input id="start-date" type="date" />
+          </label>
+          <label>Days
+            <input id="num-days" type="number" min="1" max="31" value="7" />
+          </label>
+        </div>
+        <div class="row">
+          <label>Day starts
+            <input id="work-start" type="time" value="09:00" step="1800" />
+          </label>
+          <label>Day ends
+            <input id="work-end" type="time" value="17:00" step="1800" />
+          </label>
+        </div>
+        <div class="row">
+          <label>Duration
+            <select id="duration">
+              <option value="15">15 min</option>
+              <option value="30">30 min</option>
+              <option value="45">45 min</option>
+              <option value="60" selected>1 hour</option>
+              <option value="90">1.5 hours</option>
+              <option value="120">2 hours</option>
+            </select>
+          </label>
+          <label>Grid step
+            <select id="step">
+              <option value="15">15 min</option>
+              <option value="30" selected>30 min</option>
+              <option value="60">60 min</option>
+            </select>
+          </label>
+        </div>
+        <label>Time zone
+          <select id="timezone"></select>
+        </label>
+        <label class="check"><input id="weekdays-only" type="checkbox" checked /> Weekdays only</label>
+        <button id="copy-invite" class="btn block">Copy invite link</button>
+        <p class="hint">Send the invite link to people whose calendars you can't see. They sign in, and send you back a response link with only their busy times.</p>
+      </section>
+
+      <section>
+        <h2>People</h2>
+        <form id="add-email-form" class="inline-form">
+          <input id="email-input" type="text" placeholder="name@example.com" autocomplete="off" />
+          <button class="btn" type="submit">Add</button>
+        </form>
+        <p class="hint">Works for anyone whose free/busy you can see (e.g. coworkers in your Google Workspace, or calendars shared with you).</p>
+        <form id="add-link-form" class="inline-form">
+          <input id="link-input" type="text" placeholder="Paste a response link" autocomplete="off" />
+          <button class="btn" type="submit">Add</button>
+        </form>
+        <ul id="people" class="people"></ul>
+        <button id="refresh-btn" class="btn primary block">Check availability</button>
+      </section>
+
+      <section id="respond-section">
+        <h2>Share my availability</h2>
+        <label>Your name
+          <input id="my-name" type="text" placeholder="Alex" />
+        </label>
+        <label>Your email <span class="muted">(optional, used for the invite)</span>
+          <input id="my-email" type="email" placeholder="alex@example.com" />
+        </label>
+        <button id="share-btn" class="btn block">Create my response link</button>
+        <div id="share-output" class="share-output" hidden>
+          <input id="share-link" type="text" readonly />
+          <button id="copy-share" class="btn">Copy</button>
+        </div>
+        <p class="hint">Only busy blocks within the plan's dates are shared: no titles, locations or details.</p>
+      </section>
+
+      <details class="settings">
+        <summary>Settings</summary>
+        <label>Google OAuth Client ID
+          <input id="client-id" type="text" placeholder="xxxx.apps.googleusercontent.com" />
+        </label>
+        <p class="hint">Normally set at deploy time via <code>config.js</code>. Setting it here overrides it in this browser only.</p>
+        <button id="save-client-id" class="btn">Save</button>
+        <button id="load-demo" class="btn ghost">Load demo data</button>
+        <button id="clear-all" class="btn ghost danger">Clear everything</button>
+      </details>
+    </aside>
+
+    <section class="results">
+      <div class="results-head">
+        <h2>Best times</h2>
+        <div class="legend">
+          <span><i class="sw s0"></i>Nobody free</span>
+          <span><i class="sw s2"></i>Some free</span>
+          <span><i class="sw s4"></i>Everyone free</span>
+        </div>
+      </div>
+      <ol id="best" class="best"></ol>
+      <div class="grid-wrap">
+        <div id="grid" class="grid"></div>
+      </div>
+      <div id="tooltip" class="tooltip" hidden></div>
+    </section>
+  </main>
+
+  <footer class="footer muted">
+    Runs entirely in your browser. Calendar data goes straight from Google to this page and is never sent to a server.
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
