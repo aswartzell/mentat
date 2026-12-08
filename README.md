@@ -21,7 +21,9 @@ mentats of Frank Herbert's *Dune*: sand-and-spice colors, dunes at dusk, and a b
   They open it, sign in, and click **Create my response link**. That link holds only their
   busy blocks for the plan's dates. They send it back and you paste it under **People**.
 - **Pick a time.** Choose which days of the week count (Saturday and Sunday by default, for
-  game day), the earliest start, the latest end, and how long the session runs (4 hours by default).
+  game day) and how long the session runs (4 hours by default). Start times are either
+  **fixed blocks** (by default 8am, 10am, 12pm, 2pm, 4pm and 6pm, which makes 8–12, 10–2, 12–4,
+  2–6, 4–8 and 6–10) or **any time in a range**.
   The heatmap shows how many people are free in each slot, and **Mentat Projections** ranks
   the best windows.
 - **Text the group.** Each person can add a mobile number when they answer a summons. It
