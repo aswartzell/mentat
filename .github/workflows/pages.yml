@@ -29,6 +29,16 @@ jobs:
         run: |
           mkdir _site
           cp index.html app.js styles.css config.js .nojekyll _site/
+          # Cache busting: GitHub Pages caches everything for 10 minutes and phones
+          # are hard to force-refresh, so version the asset URLs and publish
+          # version.json, which the page checks to reload itself after a deploy.
+          V="${GITHUB_SHA::7}"
+          sed -i -e "s|href=\"styles.css\"|href=\"styles.css?v=$V\"|" \
+                 -e "s|src=\"config.js\"|src=\"config.js?v=$V\"|" \
+                 -e "s|src=\"app.js\"|src=\"app.js?v=$V\"|" \
+                 -e "s|name=\"mentat-version\" content=\"dev\"|name=\"mentat-version\" content=\"$V\"|" _site/index.html
+          echo "{\"version\":\"$V\"}" > _site/version.json
+          grep -q "content=\"$V\"" _site/index.html && grep -q "app.js?v=$V" _site/index.html
           if [ -n "$GOOGLE_CLIENT_ID" ]; then
             sed -i "s|__GOOGLE_CLIENT_ID__|${GOOGLE_CLIENT_ID}|" _site/config.js
           else

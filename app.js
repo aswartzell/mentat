@@ -744,7 +744,35 @@
     if (h) history.replaceState(null, "", baseUrl());
   }
 
+  /* ---------------- Self-update after a deploy (cache busting) ---------------- */
+
+  const BUILD = document.querySelector('meta[name="mentat-version"]')?.content || "dev";
+  const initialHash = location.hash; // so an invite/response link survives an update reload
+  const loadedAt = Date.now();
+
+  async function checkForUpdate() {
+    if (BUILD === "dev") return; // local copy, not a deploy
+    try {
+      const res = await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const { version } = await res.json();
+      if (!version || version === BUILD) return;
+      if (sessionStorage.getItem("mentat:updatedTo") === version) {
+        // Already tried once and still got the old page: don't loop, just offer it,
+        // without covering a message that's already showing (like invite instructions).
+        if ($("banner").hidden) showBanner("A newer version of Mentat is out. Close and reopen this page to get it.");
+        return;
+      }
+      sessionStorage.setItem("mentat:updatedTo", version);
+      // A new query string sidesteps the cached page. Carry the original link along
+      // if we're still starting up, so an invite opened on a stale page isn't lost.
+      const hash = Date.now() - loadedAt < 15000 ? initialHash : "";
+      location.replace(`${baseUrl()}?v=${encodeURIComponent(version)}${hash}`);
+    } catch (_) { /* offline: try again next time */ }
+  }
+
   function init() {
+    if (location.search) history.replaceState(null, "", baseUrl() + location.hash);
     initTimezones();
     handleHash();
     renderPlanInputs();
@@ -810,6 +838,9 @@
       hideBanner();
     });
     window.addEventListener("hashchange", () => { handleHash(); renderPlanInputs(); render(); });
+    checkForUpdate();
+    // Phones keep tabs alive for days: check again whenever the page comes back into view.
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForUpdate(); });
   }
 
   /* ---------------- Phones & texting ---------------- */
