@@ -38,23 +38,23 @@
     <aside class="panel">
       <section>
         <h2>The Gathering<small>What, when, and for how long</small></h2>
-        <label>Meeting title
-          <input id="title" type="text" placeholder="Council of the Landsraad" />
+        <label>Title
+          <input id="title" type="text" placeholder="Dune game night" />
         </label>
         <div class="row">
           <label>Start date
             <input id="start-date" type="date" />
           </label>
-          <label>Days
-            <input id="num-days" type="number" min="1" max="31" value="7" />
+          <label>Look ahead (days)
+            <input id="num-days" type="number" min="1" max="90" value="28" />
           </label>
         </div>
         <div class="row">
-          <label>Day starts
-            <input id="work-start" type="time" value="09:00" step="1800" />
+          <label>Earliest start
+            <input id="work-start" type="time" value="12:00" step="1800" />
           </label>
-          <label>Day ends
-            <input id="work-end" type="time" value="17:00" step="1800" />
+          <label>Latest end
+            <input id="work-end" type="time" value="23:00" step="1800" />
           </label>
         </div>
         <div class="row">
@@ -63,9 +63,13 @@
               <option value="15">15 min</option>
               <option value="30">30 min</option>
               <option value="45">45 min</option>
-              <option value="60" selected>1 hour</option>
+              <option value="60">1 hour</option>
               <option value="90">1.5 hours</option>
               <option value="120">2 hours</option>
+              <option value="180">3 hours</option>
+              <option value="240" selected>4 hours</option>
+              <option value="300">5 hours</option>
+              <option value="360">6 hours</option>
             </select>
           </label>
           <label>Grid step
@@ -79,8 +83,16 @@
         <label>Time zone
           <select id="timezone"></select>
         </label>
-        <label class="check"><input id="weekdays-only" type="checkbox" checked /> Weekdays only</label>
-        <button id="copy-invite" class="btn block">Copy invite link</button>
+        <div class="field">
+          <span class="field-label">Days of the week</span>
+          <div id="dow" class="dow" role="group" aria-label="Days of the week">
+            <button type="button" data-d="1">Mon</button><button type="button" data-d="2">Tue</button><button type="button" data-d="3">Wed</button><button type="button" data-d="4">Thu</button><button type="button" data-d="5">Fri</button><button type="button" data-d="6">Sat</button><button type="button" data-d="0">Sun</button>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button id="copy-invite" class="btn">Copy invite link</button>
+          <button id="text-invite" class="btn">Text invite</button>
+        </div>
         <p class="hint">An invite link is a message cylinder: send it to people whose calendars you can't see. They sign in, and send you back a response link with only their busy times.</p>
       </section>
 
@@ -107,12 +119,18 @@
         <label>Your email <span class="muted">(optional, used for the invite)</span>
           <input id="my-email" type="email" placeholder="duncan@example.com" />
         </label>
+        <label>Your mobile number <span class="muted">(for group texts)</span>
+          <span class="inline-form tight">
+            <input id="my-phone" type="tel" placeholder="+1 555 555 0100" autocomplete="tel" />
+            <button id="phone-from-google" type="button" class="btn ghost" title="Use the phone number on your Google profile">From Google</button>
+          </span>
+        </label>
         <button id="share-btn" class="btn block">Create my response link</button>
         <div id="share-output" class="share-output" hidden>
           <input id="share-link" type="text" readonly />
           <button id="copy-share" class="btn">Copy</button>
         </div>
-        <p class="hint">Only busy blocks within the plan's dates are shared: no titles, locations or details. Secrecy is preserved.</p>
+        <p class="hint">Only busy blocks within the plan's dates are shared: no titles, locations or details. Your name, email and number go only to the person you send the link to. Secrecy is preserved.</p>
       </section>
 
       <details class="settings">

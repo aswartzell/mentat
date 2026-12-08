@@ -4,6 +4,8 @@
   "use strict";
 
   const SCOPE = "https://www.googleapis.com/auth/calendar.freebusy";
+  const PHONE_SCOPE = "https://www.googleapis.com/auth/user.phonenumbers.read";
+  const DEFAULT_TITLE = "Dune game night";
   const STORE_KEY = "mentat:v1";
   const TOKEN_KEY = "mentat:token";
   const CLIENT_ID_KEY = "mentat:clientId";
@@ -97,8 +99,8 @@
   /* ---------------- State ---------------- */
 
   const defaultPlan = () => ({
-    title: "", startDate: todayIn(browserTz), days: 7, workStart: "09:00", workEnd: "17:00",
-    duration: 60, step: 30, tz: browserTz, weekdaysOnly: true, from: "",
+    title: "", startDate: todayIn(browserTz), days: 28, workStart: "12:00", workEnd: "23:00",
+    duration: 240, step: 30, tz: browserTz, daysOfWeek: [6, 0], from: "",
   });
 
   let state = load();
@@ -134,8 +136,11 @@
   }
   const hasToken = () => !!token && token.exp > Date.now() + 30000;
 
-  function ensureToken() {
-    if (hasToken()) return Promise.resolve(token.value);
+  const tokenHas = (scopes) => hasToken() && scopes.every((s) => (token.scope || SCOPE).split(" ").includes(s));
+
+  function ensureToken(extraScopes = []) {
+    const needed = [SCOPE, ...extraScopes];
+    if (tokenHas(needed)) return Promise.resolve(token.value);
     const id = clientId();
     if (!id) {
       showBanner("Google sign-in isn't configured yet. Add an OAuth Client ID in Settings (see the README), or click “Load demo data” to try the app.", "error");
@@ -148,10 +153,14 @@
     return new Promise((resolve, reject) => {
       const client = google.accounts.oauth2.initTokenClient({
         client_id: id,
-        scope: SCOPE,
+        scope: needed.join(" "),
         callback: (resp) => {
           if (resp.error) { reject(new Error(resp.error)); return; }
-          token = { value: resp.access_token, exp: Date.now() + Number(resp.expires_in || 3600) * 1000 };
+          if (!google.accounts.oauth2.hasGrantedAllScopes(resp, ...needed)) {
+            reject(new Error("Google permission wasn't granted. Try again and tick the box for each permission."));
+            return;
+          }
+          token = { value: resp.access_token, scope: resp.scope || needed.join(" "), exp: Date.now() + Number(resp.expires_in || 3600) * 1000 };
           sessionStorage.setItem(TOKEN_KEY, JSON.stringify(token));
           renderAuth();
           resolve(token.value);
@@ -265,15 +274,17 @@
 
   function planPayload() {
     const p = state.plan;
-    return { t: p.title, s: p.startDate, n: p.days, a: p.workStart, b: p.workEnd, d: p.duration, g: p.step, z: p.tz, w: p.weekdaysOnly ? 1 : 0, f: state.me.name || "" };
+    return { t: p.title, s: p.startDate, n: p.days, a: p.workStart, b: p.workEnd, d: p.duration, g: p.step, z: p.tz, k: p.daysOfWeek.reduce((m, d) => m | (1 << d), 0), f: state.me.name || "" };
   }
   function applyPlanPayload(x) {
     state.plan = {
       ...state.plan,
       title: String(x.t || ""), startDate: /^\d{4}-\d{2}-\d{2}$/.test(x.s) ? x.s : state.plan.startDate,
-      days: clamp(Number(x.n) || 7, 1, 31), workStart: x.a || "09:00", workEnd: x.b || "17:00",
-      duration: Number(x.d) || 60, step: Number(x.g) || 30, tz: isValidTz(x.z) ? x.z : browserTz,
-      weekdaysOnly: !!x.w, from: String(x.f || ""),
+      days: clamp(Number(x.n) || 28, 1, 90), workStart: x.a || "12:00", workEnd: x.b || "23:00",
+      duration: Number(x.d) || 240, step: Number(x.g) || 30, tz: isValidTz(x.z) ? x.z : browserTz,
+      daysOfWeek: Number.isInteger(x.k) && x.k > 0 ? [0, 1, 2, 3, 4, 5, 6].filter((d) => x.k & (1 << d))
+        : x.w !== undefined ? (x.w ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6]) : [6, 0],
+      from: String(x.f || ""),
     };
   }
 
@@ -292,6 +303,8 @@
       const s = Math.floor(start / MIN);
       const enc = busy.map(([a, b]) => `${(Math.floor(a / MIN) - s).toString(36)}.${(Math.ceil(b / MIN) - Math.floor(a / MIN)).toString(36)}`).join(",");
       const payload = { v: 1, n: name, e: $("my-email").value.trim(), s, d: Math.floor(end / MIN), b: enc };
+      const phone = normalizePhone($("my-phone").value);
+      if (phone) payload.p = phone;
       const link = `${baseUrl()}#r=${b64e(payload)}`;
       $("share-link").value = link;
       $("share-output").hidden = false;
@@ -316,10 +329,13 @@
     }
     const name = String(x.n || "Someone").slice(0, 80);
     const email = String(x.e || "").slice(0, 200);
-    return {
+    const out = {
       id: `link:${(email || name).toLowerCase()}`, kind: "link", label: name, email,
       enabled: true, status: "ok", busy: mergeIntervals(busy), cover: [x.s * MIN, x.d * MIN],
     };
+    const phone = normalizePhone(x.p);
+    if (phone) out.phone = phone; // only set, so re-adding a link never wipes a number typed in by hand
+    return out;
   }
 
   function addResponse(text) {
@@ -363,7 +379,7 @@
     for (let i = 0; i < state.plan.days; i++) {
       const d = addDays(state.plan.startDate, i);
       const dow = dayOfWeek(d);
-      if (state.plan.weekdaysOnly && (dow === 0 || dow === 6)) continue;
+      if (!state.plan.daysOfWeek.includes(dow)) continue;
       days.push(d);
     }
     return days;
@@ -412,8 +428,9 @@
     $("duration").value = String(p.duration);
     $("step").value = String(p.step);
     $("timezone").value = p.tz;
-    $("weekdays-only").checked = p.weekdaysOnly;
+    renderDow();
     $("my-name").value = state.me.name || "";
+    $("my-phone").value = state.me.phone || "";
     $("my-email").value = state.me.email || "";
     $("client-id").value = localStorage.getItem(CLIENT_ID_KEY) || "";
   }
@@ -439,6 +456,7 @@
       who.className = "who";
       who.textContent = p.label;
       who.title = p.email || p.label;
+      if (p.phone) { const sm = document.createElement("small"); sm.textContent = p.phone; who.append(sm); }
       const tag = document.createElement("span");
       tag.className = "tag";
       tag.textContent = { me: "you", email: "calendar", link: "link", demo: "demo" }[p.kind] || "";
@@ -450,7 +468,18 @@
       x.textContent = "×";
       x.title = "Remove";
       x.addEventListener("click", () => { state.people = state.people.filter((q) => q !== p); save(); render(); });
-      li.append(cb, who, tag, st, x);
+      const ph = document.createElement("button");
+      ph.className = "ph" + (p.phone ? " has" : "");
+      ph.textContent = "☎";
+      ph.title = p.phone ? `Mobile: ${p.phone} (click to change)` : "Add a mobile number for group texts";
+      ph.addEventListener("click", () => {
+        const v = prompt(`Mobile number for ${p.label}`, p.phone || "");
+        if (v === null) return;
+        p.phone = normalizePhone(v);
+        save();
+        render();
+      });
+      li.append(cb, who, tag, st, ph, x);
       ul.append(li);
     }
   }
@@ -534,10 +563,17 @@
       add.href = gcalLink(c);
       add.target = "_blank";
       add.rel = "noopener";
+      const msg = slotMessage(c);
+      const phones = groupPhones();
+      const txt = el("a", "btn primary");
+      txt.textContent = phones.length ? `Text group (${phones.length})` : "Text";
+      txt.title = phones.length ? "Open Messages with everyone's number and a draft" : "Open Messages with a draft (add mobile numbers to fill in recipients)";
+      txt.href = smsHref(phones, msg);
       const cp = el("button", "btn ghost");
       cp.textContent = "Copy";
-      cp.addEventListener("click", () => copy(fmtRange(c.a, c.b, tz)).then(() => { cp.textContent = "Copied"; }));
-      actions.append(add, cp);
+      cp.title = "Copy the message text";
+      cp.addEventListener("click", () => copy(msg).then(() => { cp.textContent = "Copied"; }));
+      actions.append(txt, add, cp);
       li.append(when, score, actions);
       li.addEventListener("mouseenter", () => highlight(c.a, c.b, true));
       li.addEventListener("mouseleave", () => highlight(c.a, c.b, false));
@@ -555,7 +591,7 @@
     const z = (t) => new Date(t).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
     const guests = state.people.filter((p) => p.enabled && p.kind !== "me" && p.email).map((p) => p.email);
     const q = new URLSearchParams({
-      action: "TEMPLATE", text: state.plan.title || "Meeting", dates: `${z(c.a)}/${z(c.b)}`,
+      action: "TEMPLATE", text: state.plan.title || DEFAULT_TITLE, dates: `${z(c.a)}/${z(c.b)}`,
       details: "Computed by Mentat", ctz: state.plan.tz,
     });
     if (guests.length) q.set("add", guests.join(","));
@@ -634,12 +670,12 @@
         const d = addDays(state.plan.startDate, i);
         const n = 1 + Math.floor(rand() * 4);
         for (let k = 0; k < n; k++) {
-          const m = 8 * 60 + Math.floor(rand() * 18) * 30;
+          const m = 10 * 60 + Math.floor(rand() * 24) * 30;
           const len = (1 + Math.floor(rand() * 4)) * 30;
           busy.push([zonedToUtc(d, m, state.plan.tz), zonedToUtc(d, m + len, state.plan.tz)]);
         }
       }
-      state.people.push({ id: `demo:${name}`, kind: "demo", label: name, enabled: true, status: "ok", busy: mergeIntervals(busy), cover: [start, end] });
+      state.people.push({ id: `demo:${name}`, kind: "demo", label: name, phone: `+1555555010${names.indexOf(name) + 1}`, enabled: true, status: "ok", busy: mergeIntervals(busy), cover: [start, end] });
     }
     save();
     render();
@@ -666,13 +702,12 @@
     const p = state.plan;
     p.title = $("title").value;
     p.startDate = $("start-date").value || p.startDate;
-    p.days = clamp(Number($("num-days").value) || 1, 1, 31);
+    p.days = clamp(Number($("num-days").value) || 1, 1, 90);
     p.workStart = $("work-start").value || "09:00";
     p.workEnd = $("work-end").value || "17:00";
     p.duration = Number($("duration").value);
     p.step = Number($("step").value);
     p.tz = $("timezone").value;
-    p.weekdaysOnly = $("weekdays-only").checked;
     save();
     render();
     // Calendars we query directly can be re-fetched for the new window.
@@ -705,16 +740,28 @@
     renderAuth();
     render();
 
-    for (const id of ["title", "start-date", "num-days", "work-start", "work-end", "duration", "step", "timezone", "weekdays-only"]) {
+    for (const id of ["title", "start-date", "num-days", "work-start", "work-end", "duration", "step", "timezone"]) {
       $(id).addEventListener("change", onPlanChange);
     }
     $("title").addEventListener("input", () => { state.plan.title = $("title").value; save(); });
-    for (const id of ["my-name", "my-email"]) {
-      $(id).addEventListener("input", () => {
-        state.me = { name: $("my-name").value.trim(), email: $("my-email").value.trim() };
-        save();
+    for (const id of ["my-name", "my-email", "my-phone"]) $(id).addEventListener("input", saveMe);
+    $("my-phone").addEventListener("change", () => { $("my-phone").value = normalizePhone($("my-phone").value); saveMe(); });
+    $("phone-from-google").addEventListener("click", fillPhoneFromGoogle);
+    for (const b of $("dow").querySelectorAll("button")) {
+      b.addEventListener("click", () => {
+        const d = Number(b.dataset.d);
+        const set = new Set(state.plan.daysOfWeek);
+        if (set.has(d)) { if (set.size > 1) set.delete(d); } else set.add(d);
+        state.plan.daysOfWeek = [...set];
+        renderDow();
+        onPlanChange();
       });
     }
+    $("text-invite").addEventListener("click", () => {
+      const link = `${baseUrl()}#p=${b64e(planPayload())}`;
+      const who = state.me.name ? `${state.me.name} summons you` : "You're summoned";
+      location.href = smsHref([], `${who} to ${state.plan.title || DEFAULT_TITLE}! Tap to share when you're free (it only reads busy times from your Google Calendar): ${link}`);
+    });
 
     $("signin-btn").addEventListener("click", () => refreshAvailability());
     $("signout-btn").addEventListener("click", signOut);
@@ -752,6 +799,61 @@
       hideBanner();
     });
     window.addEventListener("hashchange", () => { handleHash(); renderPlanInputs(); render(); });
+  }
+
+  /* ---------------- Phones & texting ---------------- */
+
+  function normalizePhone(v) {
+    const t = String(v || "").trim().replace(/[^\d+]/g, "");
+    return t.replace(/(?!^)\+/g, "").slice(0, 20);
+  }
+  function saveMe() {
+    state.me = { name: $("my-name").value.trim(), email: $("my-email").value.trim(), phone: normalizePhone($("my-phone").value) };
+    save();
+  }
+  function groupPhones() {
+    return [...new Set(state.people.filter((p) => p.enabled !== false && p.kind !== "me" && p.phone).map((p) => p.phone))];
+  }
+  function slotMessage(c) {
+    const range = fmtRange(c.a, c.b, state.plan.tz);
+    const who = c.free.length === c.total ? "Everyone's calendar is clear." : `Free: ${c.free.map((p) => p.label).join(", ")}.`;
+    return `The mentat has computed: ${state.plan.title || DEFAULT_TITLE}, ${range}. ${who} Who's in?`;
+  }
+  /** sms: link that opens Messages with recipients and a draft. Apple and Android differ. */
+  function smsHref(numbers, body) {
+    const apple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
+    const b = encodeURIComponent(body);
+    if (!numbers.length) return `sms:${apple ? "&" : "?"}body=${b}`;
+    if (apple) return numbers.length > 1 ? `sms://open?addresses=${numbers.join(",")}&body=${b}` : `sms:${numbers[0]}&body=${b}`;
+    return `sms:${numbers.join(",")}?body=${b}`;
+  }
+  async function fillPhoneFromGoogle() {
+    try {
+      await ensureToken([PHONE_SCOPE]);
+      const res = await fetch("https://people.googleapis.com/v1/people/me?personFields=phoneNumbers", {
+        headers: { Authorization: `Bearer ${token.value}` },
+      });
+      if (!res.ok) {
+        throw new Error(res.status === 403
+          ? "Google wouldn't share a phone number (the People API may not be turned on for this app). Type your number in instead."
+          : `Google returned ${res.status}. Type your number in instead.`);
+      }
+      const nums = (await res.json()).phoneNumbers || [];
+      const best = nums.find((n) => n.metadata?.primary) || nums[0];
+      if (!best) { showBanner("There's no phone number on your Google profile. Type it in instead.", "error"); return; }
+      $("my-phone").value = normalizePhone(best.canonicalForm || best.value);
+      saveMe();
+      showBanner("Filled in your number from your Google profile.");
+    } catch (e) {
+      if (e.message !== "no-client-id" && e.message !== "gis-not-loaded") showBanner(e.message, "error");
+    }
+  }
+  function renderDow() {
+    for (const b of $("dow").querySelectorAll("button")) {
+      const on = state.plan.daysOfWeek.includes(Number(b.dataset.d));
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    }
   }
 
   init();

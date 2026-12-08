@@ -20,9 +20,17 @@ mentats of Frank Herbert's *Dune*: sand-and-spice colors, dunes at dusk, and a b
 - **Invite people whose calendars you can't see.** Click **Copy invite link** and send it.
   They open it, sign in, and click **Create my response link**. That link holds only their
   busy blocks for the plan's dates. They send it back and you paste it under **People**.
-- **Pick a time.** The heatmap shows how many people are free in each slot. **Best times**
-  ranks slots for your meeting length. **Add to Google Calendar** opens a pre-filled event
-  with the attendees' emails.
+- **Pick a time.** Choose which days of the week count (Saturday and Sunday by default, for
+  game day), the earliest start, the latest end, and how long the session runs (4 hours by default).
+  The heatmap shows how many people are free in each slot, and **Mentat Projections** ranks
+  the best windows.
+- **Text the group.** Each person can add a mobile number when they answer a summons. It
+  travels in their response link, or you can type numbers in with ☎ in the attendee list.
+  **Text group** opens your phone's Messages app with everyone's numbers and a draft
+  message, and **Text invite** does the same for the invite link. On a computer, use **Copy**.
+  **From Google** fills in your number from your Google profile, if one is set there and the
+  People API is turned on (see below).
+- **Add to Google Calendar** opens a pre-filled event with the attendees' emails.
 
 Plans, people and response links are saved in your browser's `localStorage`.
 
@@ -41,7 +49,12 @@ Plans, people and response links are saved in your browser's `localStorage`.
    - Authorized JavaScript origins: `https://<your-user>.github.io` (and
      `http://localhost:8000` for local testing)
    - No redirect URIs are needed.
-5. Copy the client ID (`….apps.googleusercontent.com`). It isn't a secret: it's meant to be
+5. *(Optional, for the **From Google** phone button.)* Enable the **People API** and add the
+   scope `https://www.googleapis.com/auth/user.phonenumbers.read` to the consent screen. It's
+   only requested when someone clicks that button. Google only returns a number that's on the
+   person's Google profile (myaccount.google.com → Personal info), not the account's
+   recovery number, so typing it in always works too.
+6. Copy the client ID (`….apps.googleusercontent.com`). It isn't a secret: it's meant to be
    embedded in browser apps.
 
 ### 2. Deploy to GitHub Pages
