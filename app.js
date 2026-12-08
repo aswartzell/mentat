@@ -210,7 +210,7 @@
   async function refreshAvailability() {
     const btn = $("refresh-btn");
     btn.disabled = true;
-    btn.textContent = "Checking…";
+    btn.textContent = "Computing…";
     try {
       await ensureToken();
       const { start, end } = planWindow();
@@ -239,7 +239,7 @@
       if (e.message !== "no-client-id" && e.message !== "gis-not-loaded") showBanner(e.message, "error");
     } finally {
       btn.disabled = false;
-      btn.textContent = "Check availability";
+      btn.textContent = "Begin the computation";
       save();
       render();
     }
@@ -296,7 +296,7 @@
       $("share-link").value = link;
       $("share-output").hidden = false;
       await copy(link);
-      showBanner(`Response link copied: ${busy.length} busy block${busy.length === 1 ? "" : "s"}, no event details. Send it back to ${state.plan.from || "the organizer"}.`);
+      showBanner(`Response link copied: ${busy.length} busy block${busy.length === 1 ? "" : "s"}, no event details. Send it back to ${state.plan.from || "whoever summoned you"}.`);
     } catch (e) {
       if (e.message !== "no-client-id" && e.message !== "gis-not-loaded") showBanner(e.message, "error");
     } finally {
@@ -424,7 +424,7 @@
     if (!state.people.length) {
       const li = document.createElement("li");
       li.className = "muted";
-      li.textContent = "No one yet. Sign in and click “Check availability” to start with your own calendar.";
+      li.textContent = "No one has been summoned. Sign in and begin the computation to start with your own calendar.";
       ul.append(li);
       return;
     }
@@ -507,14 +507,14 @@
     ol.replaceChildren();
     if (!people.length) {
       const li = el("li", "empty");
-      li.textContent = "Add people and check availability to see suggested times.";
+      li.textContent = "The mentat needs data. Add people and begin the computation, or load demo data under Settings.";
       ol.append(li);
       return;
     }
     const list = bestTimes(people);
     if (!list.length) {
       const li = el("li", "empty");
-      li.textContent = "No upcoming slot has anyone free. Try more days or longer hours.";
+      li.textContent = "Even a mentat finds no common hour. Widen the days or the hours.";
       ol.append(li);
       return;
     }
@@ -525,7 +525,7 @@
       when.textContent = fmtRange(c.a, c.b, tz);
       const score = el("div", "score");
       score.textContent = c.free.length === c.total
-        ? `Everyone free (${c.total})`
+        ? `All ${c.total} can gather`
         : `${c.free.length} of ${c.total} free · busy: ${c.busy.map((p) => p.label).join(", ")}`;
       if (c.unknown.length) score.textContent += ` · unknown: ${c.unknown.map((p) => p.label).join(", ")}`;
       const actions = el("div", "actions");
@@ -556,7 +556,7 @@
     const guests = state.people.filter((p) => p.enabled && p.kind !== "me" && p.email).map((p) => p.email);
     const q = new URLSearchParams({
       action: "TEMPLATE", text: state.plan.title || "Meeting", dates: `${z(c.a)}/${z(c.b)}`,
-      details: "Scheduled with Mentat", ctz: state.plan.tz,
+      details: "Computed by Mentat", ctz: state.plan.tz,
     });
     if (guests.length) q.set("add", guests.join(","));
     return `https://calendar.google.com/calendar/render?${q}`;
@@ -626,7 +626,7 @@
     const { start, end } = planWindow();
     let seed = 7;
     const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const names = ["Ada", "Grace", "Linus", "Margaret"];
+    const names = ["Jessica", "Thufir", "Gurney", "Stilgar"];
     state.people = state.people.filter((p) => p.kind !== "demo");
     for (const name of names) {
       const busy = [];
@@ -643,7 +643,7 @@
     }
     save();
     render();
-    showBanner("Loaded demo people with made-up calendars. Remove them from the People list anytime.");
+    showBanner("Four demo attendees have answered the summons with invented calendars. Remove them from The Summoned anytime.");
   }
 
   /* ---------------- Wiring ---------------- */
@@ -689,7 +689,7 @@
         const x = b64d(h.slice(3));
         applyPlanPayload(x);
         save();
-        showBanner(`${x.f ? x.f + " invited you" : "You've been invited"} to share availability${x.t ? ` for “${x.t}”` : ""}. Enter your name below, then click “Create my response link” and send the link back.`);
+        showBanner(`${x.f ? x.f + " summons you" : "You have been summoned"} to share availability${x.t ? ` for “${x.t}”` : ""}. Enter your name below, then click “Create my response link” and send the link back.`);
         setTimeout(() => $("respond-section").scrollIntoView({ behavior: "smooth" }), 100);
       } catch (_) { showBanner("That invite link is damaged.", "error"); }
     } else if (h.startsWith("#r=")) {
@@ -732,7 +732,7 @@
       const link = `${baseUrl()}#p=${b64e(planPayload())}`;
       await copy(link);
       showBanner(state.me.name
-        ? "Invite link copied. Send it to anyone whose calendar you can't see directly."
+        ? "Invite link copied. Send this message cylinder to anyone whose calendar you can't see directly."
         : "Invite link copied. Tip: fill in “Your name” under Share my availability so invitees know who it's from.");
     });
     $("share-btn").addEventListener("click", createResponseLink);

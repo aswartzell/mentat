@@ -3,19 +3,22 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Mentat — find a time that works</title>
+  <title>Mentat — compute the hour of gathering</title>
   <link rel="stylesheet" href="styles.css" />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%232f6f5e'/><path d='M25 70V30l25 25 25-25v40' stroke='white' stroke-width='10' fill='none' stroke-linejoin='round' stroke-linecap='round'/></svg>" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%231c120b'/><circle cx='32' cy='30' r='17' fill='none' stroke='%23e08a3c' stroke-width='4'/><circle cx='32' cy='30' r='7' fill='%234f8fe0'/><path d='M6 50c9-6 17-6 26 0s17 6 26 0' fill='none' stroke='%23e08a3c' stroke-width='4' stroke-linecap='round'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Spectral:ital,wght@0,400;0,600;1,400&display=swap" />
   <script src="config.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo">M</span>
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".55"/><circle cx="32" cy="32" r="21" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="32" cy="32" r="8" fill="#4f8fe0"/><path d="M4 44c9-6 17-6 28 0s19 6 28 0" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
       <div>
         <h1>Mentat</h1>
-        <p class="tagline">Find a time that works, from everyone's Google Calendar.</p>
+        <p class="tagline">A human computer weighs every calendar and names the hour when all may gather.</p>
       </div>
     </div>
     <div class="auth">
@@ -23,6 +26,10 @@
       <button id="signin-btn" class="btn primary">Sign in with Google</button>
       <button id="signout-btn" class="btn ghost" hidden>Sign out</button>
     </div>
+    <svg class="dunes" viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 80 C 180 30, 360 30, 520 70 S 860 120, 1040 60 S 1320 20, 1440 50 V120 H0Z" class="d1"/>
+      <path d="M0 100 C 220 60, 420 70, 640 100 S 1000 130, 1200 90 S 1380 80, 1440 90 V120 H0Z" class="d2"/>
+    </svg>
   </header>
 
   <div id="banner" class="banner" hidden></div>
@@ -30,9 +37,9 @@
   <main class="layout">
     <aside class="panel">
       <section>
-        <h2>Plan</h2>
+        <h2>The Gathering<small>What, when, and for how long</small></h2>
         <label>Meeting title
-          <input id="title" type="text" placeholder="Team sync" />
+          <input id="title" type="text" placeholder="Council of the Landsraad" />
         </label>
         <div class="row">
           <label>Start date
@@ -74,11 +81,11 @@
         </label>
         <label class="check"><input id="weekdays-only" type="checkbox" checked /> Weekdays only</label>
         <button id="copy-invite" class="btn block">Copy invite link</button>
-        <p class="hint">Send the invite link to people whose calendars you can't see. They sign in, and send you back a response link with only their busy times.</p>
+        <p class="hint">An invite link is a message cylinder: send it to people whose calendars you can't see. They sign in, and send you back a response link with only their busy times.</p>
       </section>
 
       <section>
-        <h2>People</h2>
+        <h2>The Summoned<small>Everyone who must attend</small></h2>
         <form id="add-email-form" class="inline-form">
           <input id="email-input" type="text" placeholder="name@example.com" autocomplete="off" />
           <button class="btn" type="submit">Add</button>
@@ -89,23 +96,23 @@
           <button class="btn" type="submit">Add</button>
         </form>
         <ul id="people" class="people"></ul>
-        <button id="refresh-btn" class="btn primary block">Check availability</button>
+        <button id="refresh-btn" class="btn primary block">Begin the computation</button>
       </section>
 
       <section id="respond-section">
-        <h2>Share my availability</h2>
+        <h2>Answer a Summons<small>Share your availability</small></h2>
         <label>Your name
-          <input id="my-name" type="text" placeholder="Alex" />
+          <input id="my-name" type="text" placeholder="Duncan" />
         </label>
         <label>Your email <span class="muted">(optional, used for the invite)</span>
-          <input id="my-email" type="email" placeholder="alex@example.com" />
+          <input id="my-email" type="email" placeholder="duncan@example.com" />
         </label>
         <button id="share-btn" class="btn block">Create my response link</button>
         <div id="share-output" class="share-output" hidden>
           <input id="share-link" type="text" readonly />
           <button id="copy-share" class="btn">Copy</button>
         </div>
-        <p class="hint">Only busy blocks within the plan's dates are shared: no titles, locations or details.</p>
+        <p class="hint">Only busy blocks within the plan's dates are shared: no titles, locations or details. Secrecy is preserved.</p>
       </section>
 
       <details class="settings">
@@ -122,7 +129,7 @@
 
     <section class="results">
       <div class="results-head">
-        <h2>Best times</h2>
+        <h2>Mentat Projections<small>The best hours to gather</small></h2>
         <div class="legend">
           <span><i class="sw s0"></i>Nobody free</span>
           <span><i class="sw s2"></i>Some free</span>
@@ -138,7 +145,7 @@
   </main>
 
   <footer class="footer muted">
-    Runs entirely in your browser. Calendar data goes straight from Google to this page and is never sent to a server.
+    Runs entirely in your browser. Calendar data goes straight from Google to this page and is never sent to a server.<br />A fan-made tool inspired by Frank Herbert's <em>Dune</em>. Not affiliated with or endorsed by its rights holders.
   </footer>
 
   <script src="app.js"></script>

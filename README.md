@@ -1,7 +1,13 @@
 # Mentat
 
+*A human computer weighs every calendar and names the hour when all may gather.*
+
 Find a meeting time that works for everyone, from their Google Calendar free/busy.
-A static site with no backend that's ready for GitHub Pages.
+A static site with no backend that's ready for GitHub Pages. It's themed after the
+mentats of Frank Herbert's *Dune*: sand-and-spice colors, dunes at dusk, and a blue
+"everyone free" color for the best hours.
+
+> A fan-made tool, not affiliated with or endorsed by the *Dune* rights holders.
 
 ## How it works
 
