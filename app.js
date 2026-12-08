@@ -101,6 +101,7 @@
   const defaultPlan = () => ({
     title: "", startDate: todayIn(browserTz), days: 28, workStart: "12:00", workEnd: "23:00",
     duration: 240, step: 30, tz: browserTz, daysOfWeek: [6, 0], from: "",
+    startMode: "blocks", blocks: [480, 600, 720, 840, 960, 1080],
   });
 
   let state = load();
@@ -274,7 +275,7 @@
 
   function planPayload() {
     const p = state.plan;
-    return { t: p.title, s: p.startDate, n: p.days, a: p.workStart, b: p.workEnd, d: p.duration, g: p.step, z: p.tz, k: p.daysOfWeek.reduce((m, d) => m | (1 << d), 0), f: state.me.name || "" };
+    return { t: p.title, s: p.startDate, n: p.days, a: p.workStart, b: p.workEnd, d: p.duration, g: p.step, z: p.tz, k: p.daysOfWeek.reduce((m, d) => m | (1 << d), 0), m: p.startMode === "any" ? "a" : "b", x: p.blocks, f: state.me.name || "" };
   }
   function applyPlanPayload(x) {
     state.plan = {
@@ -284,6 +285,8 @@
       duration: Number(x.d) || 240, step: Number(x.g) || 30, tz: isValidTz(x.z) ? x.z : browserTz,
       daysOfWeek: Number.isInteger(x.k) && x.k > 0 ? [0, 1, 2, 3, 4, 5, 6].filter((d) => x.k & (1 << d))
         : x.w !== undefined ? (x.w ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6]) : [6, 0],
+      startMode: x.m === "a" ? "any" : "blocks",
+      blocks: Array.isArray(x.x) && x.x.length ? x.x.map(Number).filter((n) => n >= 0 && n < 1440).slice(0, 24) : defaultPlan().blocks,
       from: String(x.f || ""),
     };
   }
@@ -386,12 +389,12 @@
   }
 
   function bestTimes(people) {
-    const { workStart, workEnd, step, duration, tz } = state.plan;
-    const ws = hhmmToMin(workStart), we = hhmmToMin(workEnd);
+    const { duration, tz } = state.plan;
     const now = Date.now();
     const cands = [];
+    const starts = candidateStarts();
     for (const d of visibleDays()) {
-      for (let m = ws; m + duration <= we; m += step) {
+      for (const m of starts) {
         const a = zonedToUtc(d, m, tz), b = zonedToUtc(d, m + duration, tz);
         if (a < now) continue;
         const r = evaluate(a, b, people);
@@ -402,7 +405,7 @@
     cands.sort((x, y) => (y.free.length / y.total) - (x.free.length / x.total) || y.free.length - x.free.length || x.a - y.a);
     const picked = [];
     for (const c of cands) {
-      if (picked.length >= 8) break;
+      if (picked.length >= 12) break;
       if (picked.some((p) => c.a < p.b && c.b > p.a)) continue;
       picked.push(c);
     }
@@ -427,6 +430,9 @@
     $("work-end").value = p.workEnd;
     $("duration").value = String(p.duration);
     $("step").value = String(p.step);
+    $("start-mode").value = p.startMode;
+    $("blocks").value = p.blocks.map(fmtMin).join(", ");
+    renderBlocksUi();
     $("timezone").value = p.tz;
     renderDow();
     $("my-name").value = state.me.name || "";
@@ -494,8 +500,8 @@
   function renderGrid(people) {
     const grid = $("grid");
     grid.replaceChildren();
-    const { workStart, workEnd, step, tz } = state.plan;
-    const ws = hhmmToMin(workStart), we = hhmmToMin(workEnd);
+    const { step, tz } = state.plan;
+    const [ws, we] = hourRange();
     const days = visibleDays();
     if (!days.length || we <= ws) {
       grid.textContent = "Adjust the plan: there are no hours to show.";
@@ -707,6 +713,11 @@
     p.workEnd = $("work-end").value || "17:00";
     p.duration = Number($("duration").value);
     p.step = Number($("step").value);
+    p.startMode = $("start-mode").value;
+    const parsed = parseBlocks($("blocks").value);
+    if (parsed.length) p.blocks = parsed;
+    $("blocks").value = p.blocks.map(fmtMin).join(", ");
+    renderBlocksUi();
     p.tz = $("timezone").value;
     save();
     render();
@@ -740,7 +751,7 @@
     renderAuth();
     render();
 
-    for (const id of ["title", "start-date", "num-days", "work-start", "work-end", "duration", "step", "timezone"]) {
+    for (const id of ["title", "start-date", "num-days", "work-start", "work-end", "duration", "step", "timezone", "start-mode", "blocks"]) {
       $(id).addEventListener("change", onPlanChange);
     }
     $("title").addEventListener("input", () => { state.plan.title = $("title").value; save(); });
@@ -848,6 +859,50 @@
       if (e.message !== "no-client-id" && e.message !== "gis-not-loaded") showBanner(e.message, "error");
     }
   }
+  /* ---------------- Start times: fixed blocks or any time in a range ---------------- */
+
+  function fmtMin(m) {
+    const h = Math.floor(m / 60) % 24, mm = m % 60;
+    return `${((h + 11) % 12) + 1}${mm ? ":" + String(mm).padStart(2, "0") : ""}${h < 12 ? "am" : "pm"}`;
+  }
+  /** "8am, 10, 14:30, 2pm" -> sorted minutes after midnight. Bare 1-7 are read as pm. */
+  function parseBlocks(text) {
+    const out = new Set();
+    for (const tok of String(text).toLowerCase().split(/[,;\s]+(?![ap]m)/)) {
+      const m = tok.trim().match(/^(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?\.?$/);
+      if (!m) continue;
+      let h = Number(m[1]);
+      const min = Number(m[2] || 0);
+      if (m[3] === "p" && h < 12) h += 12;
+      else if (m[3] === "a" && h === 12) h = 0;
+      else if (!m[3] && h >= 1 && h <= 7) h += 12;
+      if (h < 24 && min < 60) out.add(h * 60 + min);
+    }
+    return [...out].sort((a, b) => a - b);
+  }
+  function candidateStarts() {
+    const { startMode, blocks, step, duration, workStart, workEnd } = state.plan;
+    if (startMode !== "any") return blocks;
+    const out = [];
+    for (let m = hhmmToMin(workStart); m + duration <= hhmmToMin(workEnd); m += step) out.push(m);
+    return out;
+  }
+  /** Rows the grid shows: the block span, or the chosen range. */
+  function hourRange() {
+    const p = state.plan;
+    if (p.startMode !== "any" && p.blocks.length) {
+      return [Math.min(...p.blocks), Math.max(...p.blocks) + p.duration];
+    }
+    return [hhmmToMin(p.workStart), hhmmToMin(p.workEnd)];
+  }
+  function renderBlocksUi() {
+    const p = state.plan;
+    const blocks = p.startMode !== "any";
+    $("blocks-row").hidden = !blocks;
+    $("hours-row").hidden = blocks;
+    $("blocks-preview").textContent = p.blocks.map((m) => `${fmtMin(m)}–${fmtMin(m + p.duration)}`).join(" · ");
+  }
+
   function renderDow() {
     for (const b of $("dow").querySelectorAll("button")) {
       const on = state.plan.daysOfWeek.includes(Number(b.dataset.d));

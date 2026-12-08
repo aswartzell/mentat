@@ -124,6 +124,7 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
   border: 1px solid var(--line); background: var(--bg); color: var(--muted);
 }
 .dow button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.blocks-preview { margin: -4px 0 10px; }
 .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .people .who small { display: block; font-size: 11px; color: var(--muted); }
 .people .ph { border: 0; background: none; cursor: pointer; font-size: 13px; padding: 0 2px; opacity: .45; }

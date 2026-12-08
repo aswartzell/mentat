@@ -50,14 +50,6 @@
           </label>
         </div>
         <div class="row">
-          <label>Earliest start
-            <input id="work-start" type="time" value="12:00" step="1800" />
-          </label>
-          <label>Latest end
-            <input id="work-end" type="time" value="23:00" step="1800" />
-          </label>
-        </div>
-        <div class="row">
           <label>Duration
             <select id="duration">
               <option value="15">15 min</option>
@@ -78,6 +70,26 @@
               <option value="30" selected>30 min</option>
               <option value="60">60 min</option>
             </select>
+          </label>
+        </div>
+        <label>Start times
+          <select id="start-mode">
+            <option value="blocks">Fixed blocks</option>
+            <option value="any">Any time in a range</option>
+          </select>
+        </label>
+        <div id="blocks-row">
+          <label>Block start times
+            <input id="blocks" type="text" placeholder="8am, 10am, 12pm, 2pm, 4pm, 6pm" />
+          </label>
+          <p id="blocks-preview" class="hint blocks-preview"></p>
+        </div>
+        <div id="hours-row" class="row">
+          <label>Earliest start
+            <input id="work-start" type="time" value="12:00" step="1800" />
+          </label>
+          <label>Latest end
+            <input id="work-end" type="time" value="23:00" step="1800" />
           </label>
         </div>
         <label>Time zone
