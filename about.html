@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>About · Mentat</title>
+  <meta name="description" content="What Mentat is, how it was made, and why it's safe to use: a free web app that finds the hour when a group can meet, with no server and no account needed." />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Spectral:ital,wght@0,400;0,600;1,400&display=swap" />
+  <style>
+    .doc { max-width: 760px; margin: 0 auto; padding: 32px 24px 48px; line-height: 1.6; }
+    .doc h1 { font-family: var(--display); margin-bottom: 4px; }
+    .doc h2 { font-family: var(--display); font-size: 1.15rem; margin-top: 32px; }
+    .doc a { color: var(--accent); }
+    .doc .lede { font-style: italic; color: var(--muted); margin-top: 0; }
+    .doc figure { margin: 20px 0; }
+    .doc figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+    .doc figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 6px; }
+    .doc .phones { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .doc .phones figure { margin: 0; }
+    .doc dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 16px 0; }
+    .doc dl.facts dt { font-weight: 600; }
+    .doc dl.facts dd { margin: 0; }
+    .doc .cta { margin-top: 32px; }
+  </style>
+</head>
+<body>
+  <main class="doc">
+    <p><a href="./">← Back to Mentat</a></p>
+    <h1>About Mentat</h1>
+    <p class="lede">A human computer weighs every calendar and names the hour when all may gather.</p>
+
+    <figure>
+      <img src="img/projections.webp" width="1920" height="1145" alt="Projections: the best four-hour blocks ranked by how many people are free, each with buttons to text the group or add the event to Google Calendar" />
+      <figcaption>Projections: the best blocks, ranked by how many people can come (demo data).</figcaption>
+    </figure>
+
+    <h2>What it is</h2>
+    <p>Mentat is a free web app for finding the hour when a group can meet. It began with a game night, where the hard part was finding a day everyone could come. The name and look come from the mentats of Frank Herbert's <em>Dune</em>, the human computers who weigh every variable.</p>
+    <p>The organizer works through three tabs:</p>
+    <ul>
+      <li><strong>The Gathering</strong> sets the plan: which days of the week, how far ahead to look, how long the session runs, and either fixed blocks or any start time within a range.</li>
+      <li><strong>The Summoned</strong> is a response tracker. Each guest gets a personal link by text message, and each row shows whether they're not yet invited, waiting, answered or sharing their calendar, with buttons to invite, nudge, or summon everyone still waiting in one group text.</li>
+      <li><strong>Projections</strong> ranks the blocks that suit the most people, shows a heatmap of how many are free in each slot, says who has yet to answer, and opens a pre-filled group text or Google Calendar event for the chosen time.</li>
+    </ul>
+
+    <figure>
+      <img src="img/gathering.webp" width="1920" height="1380" loading="lazy" alt="The Gathering: the plan's title, dates, days of the week, session length and start times, beside the organizer's own availability" />
+      <figcaption>The Gathering: the plan, and the blocks the organizer could play.</figcaption>
+    </figure>
+    <figure>
+      <img src="img/summoned.webp" width="1920" height="1470" loading="lazy" alt="The Summoned: five guests, three marked Answered and two Waiting, with Nudge and Summon buttons" />
+      <figcaption>The Summoned: who has answered, who is still waiting, and one button to summon them.</figcaption>
+    </figure>
+    <figure>
+      <img src="img/heatmap.webp" width="1794" height="1020" loading="lazy" alt="Heatmap of how many people are free in each half hour across four weekends, with the times everyone is free in blue" />
+      <figcaption>The heatmap: the darker the slot, the more people are free, and blue means everyone is.</figcaption>
+    </figure>
+
+    <p>Guests need no account. An invite opens a single screen with the plan and a grid of blocks to tap, and their answer goes back to the organizer as a link in a text message. Anyone who wants to can let Mentat check their Google Calendar to gray out clashes, or share their calendar's free/busy with the organizer instead.</p>
+
+    <div class="phones">
+      <figure>
+        <img src="img/phone-invite.webp" width="1170" height="1992" loading="lazy" alt="A guest's invite on a phone: the plan, their name and the blocks to tap" />
+        <figcaption>A guest's invite on a phone.</figcaption>
+      </figure>
+      <figure>
+        <img src="img/phone-projections.webp" width="1170" height="1992" loading="lazy" alt="Projections on a phone, with the tabs along the bottom" />
+        <figcaption>Projections on a phone.</figcaption>
+      </figure>
+    </div>
+
+    <h2>How it was made</h2>
+    <p>Mentat is a static site: one HTML page, one stylesheet and one JavaScript file, in plain code with no framework, no build step and no dependencies beyond Google's own sign-in library. It's hosted for free on GitHub Pages and deployed by a short GitHub Actions workflow that copies the files and stamps them with a version, so phones pick up updates without a hard refresh.</p>
+    <p>It was designed and directed by Andrew J. Swartzell and written in collaboration with Claude Code, Anthropic's AI coding assistant. Every change is a commit in the public repository, so the whole history of how it came together is there to read.</p>
+    <dl class="facts">
+      <dt>Built with</dt><dd>HTML, CSS and JavaScript; Google Calendar free/busy API; Google Sheets API (optional); GitHub Pages</dd>
+      <dt>Code</dt><dd><a href="https://github.com/aswartzell/mentat" target="_blank" rel="noopener">github.com/aswartzell/mentat</a></dd>
+      <dt>License</dt><dd>Open source under the MIT license</dd>
+    </dl>
+
+    <h2>Why it's safe to use</h2>
+    <ul>
+      <li><strong>There is no server.</strong> Mentat has no backend and no database. Nothing you enter is sent to its developer. Plans, people and answers are kept in your own browser's storage, and you can clear them at any time.</li>
+      <li><strong>Google sign-in is optional, and narrow.</strong> Guests can answer without signing in at all. If you do sign in, Mentat asks for your calendar's <em>free/busy</em> only: it sees when you're busy, never what you're doing. It can't read event titles, details, locations or attendees, and it can't create, change or delete anything on your calendar.</li>
+      <li><strong>Calendar data goes straight from Google to your browser.</strong> It's used on your device to gray out clashes and isn't put in any link you send.</li>
+      <li><strong>Answers travel in links you send yourself.</strong> A reply link holds only your name and the blocks you tapped. The data sits after the <code>#</code> in the link, which browsers never send to the web server, so even GitHub doesn't see it. You choose who gets it.</li>
+      <li><strong>The Google Sheets copy is opt-in and can't see the rest of your Drive.</strong> It uses Google's <code>drive.file</code> permission, which lets Mentat open only the spreadsheets it creates. The sheet is private to you unless you share it.</li>
+      <li><strong>No tracking.</strong> No analytics, no ads, no tracking cookies. The only outside services are GitHub Pages (hosting), Google Sign-In and Google's APIs (only when you use them), and Google Fonts.</li>
+      <li><strong>Sign-in doesn't linger.</strong> Google access tokens last about an hour and are kept only for the current tab. You can remove Mentat's access any time from <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">your Google account permissions</a>.</li>
+      <li><strong>You don't have to take our word for it.</strong> The code is open source, short and framework-free, so anyone can read exactly what it does, or run their own copy.</li>
+    </ul>
+    <p>The details are in the <a href="privacy.html">Privacy Policy</a> and <a href="terms.html">Terms of Service</a>.</p>
+
+    <p class="muted"><em>Dune</em> and its names belong to their respective rights holders. Mentat is a fan-made tool, not affiliated with or endorsed by them.</p>
+
+    <p class="cta"><a href="./">← Back to Mentat</a></p>
+  </main>
+</body>
+</html>

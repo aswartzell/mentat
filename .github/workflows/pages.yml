@@ -28,7 +28,8 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
         run: |
           mkdir _site
-          cp index.html privacy.html terms.html app.js styles.css config.js .nojekyll _site/
+          cp index.html about.html privacy.html terms.html app.js styles.css config.js .nojekyll _site/
+          cp -r img _site/
           # Cache busting: GitHub Pages caches everything for 10 minutes and phones
           # are hard to force-refresh, so version the asset URLs and publish
           # version.json, which the page checks to reload itself after a deploy.
