@@ -151,6 +151,9 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
   font: inherit; font-size: 13px; padding: 6px 9px; border-radius: 6px; cursor: pointer;
   border: 1px solid var(--line); background: var(--bg); color: var(--ink);
 }
+.cal-connect { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.cal-connect .hint { margin: 0; }
+.chip:disabled.conflict { opacity: .45; text-decoration: line-through; cursor: not-allowed; background: transparent; border-style: dashed; }
 .chip.on { background: var(--s4); border-color: var(--s4); color: #fff; }
 .guide .steps li b { color: var(--ink); }
 .guide .hint b { color: var(--ink); }

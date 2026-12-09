@@ -296,28 +296,6 @@
     };
   }
 
-  async function createResponseLink() {
-    const btn = $("share-btn");
-    btn.disabled = true;
-    try {
-      await ensureToken();
-      await profileReady; // signing in fills in your name if it was blank
-      const name = $("my-name").value.trim();
-      if (!name) { showBanner("Add your name so the organizer knows whose availability this is.", "error"); $("my-name").focus(); return; }
-      const { start, end } = planWindow();
-      const cals = await freeBusy(["primary"], start, end);
-      const busy = mergeIntervals((cals.primary?.busy || []).map((b) => [
-        Math.max(start, Date.parse(b.start)), Math.min(end, Date.parse(b.end)),
-      ]));
-      await finishResponse(name, busy, start, end, {},
-        `${busy.length} busy block${busy.length === 1 ? "" : "s"}, no event details`);
-    } catch (e) {
-      if (e.message !== "no-client-id" && e.message !== "gis-not-loaded") showBanner(e.message, "error");
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
   /** Encode busy intervals into a response link, show it, copy it. */
   async function finishResponse(name, busy, start, end, extra, summary) {
     const s = Math.floor(start / MIN);
@@ -742,6 +720,7 @@
       clearTimeout(refetchTimer);
       refetchTimer = setTimeout(refreshAvailability, 600);
     }
+    if (myBusy && hasToken()) { clearTimeout(myBusyTimer); myBusyTimer = setTimeout(() => checkMyCalendar(true), 600); }
   }
 
   function handleHash() {
@@ -751,7 +730,7 @@
         const x = b64d(h.slice(3));
         applyPlanPayload(x);
         save();
-        showBanner(`${x.f ? x.f + " summons you" : "You have been summoned"} to share availability${x.t ? ` for “${x.t}”` : ""}. Enter your name below, tap the blocks you're free (or use one of the other two ways), and send back the link it gives you.`);
+        showBanner(`${x.f ? x.f + " summons you" : "You have been summoned"} to share availability${x.t ? ` for “${x.t}”` : ""}. Enter your name below, tap the blocks you're free (checking your Google Calendar first is optional), and send back the link it gives you.`);
         setTimeout(() => $("respond-section").scrollIntoView({ behavior: "smooth" }), 100);
       } catch (_) { showBanner("That invite link is damaged.", "error"); }
     } else if (h.startsWith("#r=")) {
@@ -848,7 +827,7 @@
         ? "Invite link copied. Send this message cylinder to anyone whose calendar you can't see directly."
         : "Invite link copied. Tip: fill in “Your name” under Share my availability so invitees know who it's from.");
     });
-    $("share-btn").addEventListener("click", createResponseLink);
+    $("cal-check").addEventListener("click", checkMyCalendar);
     $("manual-btn").addEventListener("click", createManualLink);
     $("tell-organizer").addEventListener("click", tellOrganizer);
     for (const id of ["my-name", "my-email"]) $(id).addEventListener("input", renderShareCal);
@@ -895,6 +874,7 @@
     box.replaceChildren();
     const sel = new Set(state.manualFree || []);
     const tz = state.plan.tz, blocks = state.plan.startMode !== "any", now = Date.now();
+    let clashes = 0;
     for (const d of visibleDays()) {
       const slots = manualSlots().filter(([a]) => zonedToUtc(d, a, tz) > now);
       if (!slots.length) continue;
@@ -907,6 +887,15 @@
         const chip = el("button", "chip" + (sel.has(key) ? " on" : ""));
         chip.type = "button";
         chip.textContent = blocks ? `${fmtMin(a)}–${fmtMin(b)}` : fmtMin(a);
+        if (clashesWithMyCalendar(zonedToUtc(d, a, tz), zonedToUtc(d, b, tz))) {
+          chip.disabled = true;
+          chip.classList.add("conflict");
+          chip.title = "Clashes with your Google Calendar";
+          chip.setAttribute("aria-label", `${chip.textContent}, clashes with your calendar`);
+          clashes++;
+          chips.append(chip);
+          continue;
+        }
         chip.setAttribute("aria-pressed", String(sel.has(key)));
         chip.addEventListener("click", () => {
           const set = new Set(state.manualFree || []);
@@ -925,6 +914,47 @@
       const p = el("p", "hint");
       p.textContent = "No upcoming days in this plan.";
       box.append(p);
+    }
+    if (myBusy) {
+      $("cal-check").textContent = "Re-check calendar";
+      $("cal-status").textContent = clashes
+        ? `${clashes} block${clashes === 1 ? "" : "s"} clash with your Google Calendar and ${clashes === 1 ? "is" : "are"} grayed out.`
+        : "Checked: nothing in your Google Calendar clashes with these blocks.";
+    }
+  }
+
+  /* Optional add-on: read your own free/busy to gray out clashing blocks. Kept in memory only. */
+  let myBusy = null, myBusyTimer = null;
+  function clashesWithMyCalendar(a, b) {
+    if (!myBusy || a < myBusy.cover[0] || b > myBusy.cover[1]) return false;
+    return myBusy.busy.some(([x, y]) => x < b && y > a);
+  }
+  async function checkMyCalendar(quiet) {
+    const btn = $("cal-check");
+    btn.disabled = true;
+    if (!quiet) $("cal-status").textContent = "Checking your calendar…";
+    try {
+      await ensureToken();
+      await profileReady; // sign-in fills in your name and email if blank
+      const { start, end } = planWindow();
+      const cals = await freeBusy(["primary"], start, end);
+      const c = cals.primary;
+      if (!c || (c.errors && c.errors.length)) throw new Error("Google didn't return your calendar's free/busy. Try again, or just tap your blocks.");
+      myBusy = { cover: [start, end], busy: mergeIntervals(c.busy.map((x) => [Date.parse(x.start), Date.parse(x.end)])) };
+      // Drop any picks that turn out to clash.
+      const tz = state.plan.tz;
+      state.manualFree = (state.manualFree || []).filter((k) => {
+        const [d, m] = k.split("|");
+        const slot = manualSlots().find(([a]) => a === Number(m));
+        return !slot || !clashesWithMyCalendar(zonedToUtc(d, slot[0], tz), zonedToUtc(d, slot[1], tz));
+      });
+      save();
+      renderManual();
+    } catch (e) {
+      if (!myBusy) $("cal-status").textContent = "Optional: grays out blocks that clash with your calendar.";
+      if (!quiet && e.message !== "no-client-id" && e.message !== "gis-not-loaded") showBanner(e.message, "error");
+    } finally {
+      btn.disabled = false;
     }
   }
 

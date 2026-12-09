@@ -19,13 +19,12 @@ mentats of Frank Herbert's *Dune*: sand-and-spice colors, dunes at dusk, and a b
   coworkers in the same Google Workspace, or calendars shared with you.
 - **Invite people whose calendars you can't see.** Click **Copy invite link** or **Text invite**.
   Fill in your name, email and number under *Answer a Summons* first: the invite carries them.
-  Invitees answer one of three ways:
+  Invitees answer one of two ways:
   1. **Mark their free blocks (the default):** tap the blocks they could play and create a response
      link. No Google needed. Anything they don't mark counts as busy, and they show up tagged "by hand".
-  2. **Fill in from Google Calendar:** sign in, then click **Create my response link**. The link holds
-     only their busy blocks for the plan's dates.
-     Either way, they send the link back and you paste it under *The Summoned*.
-  3. **Share their calendar:** in Google Calendar settings, share their calendar's free/busy with
+     Optionally, **Check my Google Calendar** signs them in and grays out blocks that clash with their
+     calendar. They send the link back, and you tap it (or paste it under *The Summoned*).
+  2. **Share their calendar:** in Google Calendar settings, share their calendar's free/busy with
      your email ("See only free/busy"), then text you their Google email. You add that email under
      *The Summoned* and Mentat reads their free/busy directly. They never sign in to Mentat.
      Until they've shared, they show "Not shared with you yet".
