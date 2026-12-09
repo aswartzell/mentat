@@ -152,6 +152,8 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
   border: 1px solid var(--line); background: var(--bg); color: var(--ink);
 }
 .chip.on { background: var(--s4); border-color: var(--s4); color: #fff; }
+.guide .steps li b { color: var(--ink); }
+.guide .hint b { color: var(--ink); }
 .steps { padding-left: 20px; margin: 8px 0 0; font-size: 13px; }
 .steps li { margin-bottom: 6px; }
 .steps a { color: var(--accent); }

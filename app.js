@@ -863,6 +863,10 @@
     });
     window.addEventListener("hashchange", () => { handleHash(); renderPlanInputs(); render(); });
     renderBuild();
+    // Open the organizer's guide on a first visit, but not for friends arriving from an invite.
+    const guide = $("guide");
+    guide.open = !localStorage.getItem("mentat:guideSeen") && !state.plan.from;
+    guide.addEventListener("toggle", () => { if (!guide.open) localStorage.setItem("mentat:guideSeen", "1"); });
     checkForUpdate();
     // Phones keep tabs alive for days: check again whenever the page comes back into view.
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForUpdate(); });
