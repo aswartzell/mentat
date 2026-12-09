@@ -2,6 +2,8 @@
 
 *A human computer weighs every calendar and names the hour when all may gather.*
 
+Live at [aswartzell.github.io/mentat](https://aswartzell.github.io/mentat/) · [About](https://aswartzell.github.io/mentat/about)
+
 Find a meeting time that works for everyone, from their Google Calendar free/busy.
 A static site with no backend that's ready for GitHub Pages. It's themed after the
 mentats of Frank Herbert's *Dune*: sand-and-spice colors, dunes at dusk, and a blue
