@@ -298,3 +298,4 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 .sheet-card .hint.err { color: var(--danger); }
 .sheet-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .sheet-actions a.btn { text-decoration: none; }
+.pick-bar { display: flex; justify-content: flex-end; margin-bottom: -4px; }

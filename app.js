@@ -558,6 +558,22 @@
       const sel = new Set(o.picks());
       const tz = plan.tz, blocks = plan.startMode !== "any", now = Date.now();
       let clashes = 0;
+      const open = []; // every block that can be picked (upcoming, not clashing)
+      const all = el("button", "btn mini select-all");
+      all.type = "button";
+      const syncAll = () => {
+        const cur = new Set(o.picks());
+        const every = open.length && open.every((k) => cur.has(k));
+        all.textContent = every ? "Deselect all" : `Select all (${open.length})`;
+        all.setAttribute("aria-label", every ? "Deselect all blocks" : `Select all ${open.length} blocks`);
+      };
+      all.addEventListener("click", () => {
+        const cur = new Set(o.picks());
+        const every = open.every((k) => cur.has(k));
+        if (every) open.forEach((k) => cur.delete(k)); else open.forEach((k) => cur.add(k));
+        o.setPicks([...cur]);
+        render();
+      });
       for (const d of visibleDays(plan)) {
         const slots = manualSlots(plan).filter(([a]) => zonedToUtc(d, a, tz) > now);
         if (!slots.length) continue;
@@ -579,6 +595,7 @@
             chips.append(chip);
             continue;
           }
+          open.push(key);
           chip.setAttribute("aria-pressed", String(sel.has(key)));
           chip.addEventListener("click", () => {
             const set = new Set(o.picks());
@@ -586,6 +603,7 @@
             o.setPicks([...set]);
             chip.classList.toggle("on", set.has(key));
             chip.setAttribute("aria-pressed", String(set.has(key)));
+            syncAll();
           });
           chips.append(chip);
         }
@@ -596,6 +614,11 @@
         const p = el("p", "hint");
         p.textContent = "No upcoming days in this plan.";
         box.append(p);
+      } else if (open.length) {
+        const bar = el("div", "pick-bar");
+        bar.append(all);
+        box.prepend(bar);
+        syncAll();
       }
       $(o.btn).textContent = busy ? "Re-check calendar" : "Check my Google Calendar";
       $(o.status).textContent = !busy ? o.idle
