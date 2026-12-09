@@ -19,7 +19,7 @@
     <h1>Privacy Policy</h1>
     <p class="muted">Last updated: December 9, 2026</p>
 
-    <p>Mentat is a free scheduling tool that helps a group find a time when everyone can meet. It runs entirely in your web browser. Mentat has no server and no database, and it does not collect, store or sell your data.</p>
+    <p>Mentat is a free scheduling tool that helps a group find a time when everyone can meet. It runs entirely in your web browser. Mentat has no server and no database, and it does not collect, store or sell your data. If an organizer turns on the optional Google Sheets copy, their plan is also saved to a spreadsheet in their own Google Drive (see below).</p>
 
     <h2>What Mentat accesses from your Google account</h2>
     <p>When you choose to sign in with Google, Mentat asks for these permissions:</p>
@@ -27,6 +27,7 @@
       <li><strong>Calendar free/busy</strong> (<code>calendar.freebusy</code>). Mentat reads only when you are busy, for the dates of the plan you are working on. It cannot see event titles, descriptions, locations, attendees or any other event details, and it cannot create, change or delete events.</li>
       <li><strong>Phone number</strong> (<code>user.phonenumbers.read</code>). This is requested only if you choose to fill in your mobile number from Google, so an organizer's invites can include it and friends can text their answers back.</li>
       <li><strong>Your name and email address</strong> (<code>openid</code>, <code>userinfo.profile</code>, <code>userinfo.email</code>). Mentat uses these only to fill in the “Your name” and “Your Google email” fields on your device if they are blank. You can change or clear them.</li>
+      <li><strong>Files Mentat creates in your Google Drive</strong> (<code>drive.file</code>). This is requested only if you are organizing and choose <em>Save to Google Sheets</em>. It lets Mentat create a spreadsheet in your Drive and update that spreadsheet. Mentat cannot see, open, change or delete any other file in your Drive.</li>
     </ul>
 
     <h2>How that information is used</h2>
@@ -35,6 +36,9 @@
       <li><strong>Sign-in tokens</strong> are kept in your browser's session storage and are cleared when you sign out or close the tab.</li>
       <li><strong>Your plan and settings</strong> (title, dates, attendees you added) are saved in your browser's local storage on your device so they are still there next time. You can clear them from Mentat's Settings panel or by clearing your browser data.</li>
     </ul>
+
+    <h2>The optional Google Sheets copy</h2>
+    <p>If an organizer turns on Google Sheets, Mentat creates one spreadsheet per plan in the organizer's own Google Drive and rewrites it from the organizer's browser whenever the plan changes or an answer arrives, while the organizer has Mentat open and is signed in. The spreadsheet contains the plan, the best times, and for each person the organizer added: their name, mobile number and calendar email if the organizer entered them, whether and when they were invited and answered, and which blocks they are free or busy. It is written straight from the organizer's browser to Google; it does not pass through any server operated by Mentat or its developer. The spreadsheet is private to the organizer unless they share it themselves in Google Drive. Turning the feature off stops the updates; the spreadsheet stays in the organizer's Drive until they delete it.</p>
 
     <h2>Invite and response links</h2>
     <p>When you answer an invitation, Mentat creates a reply link containing your name and the blocks you marked as free (everything else counts as busy) within the plan's dates. No event details, email address or phone number are included. If you check your Google Calendar first, Mentat uses your busy times only on your own device to gray out blocks that clash; they are not put in the link. The link is encoded in itself, and you decide whom to send it to. It is shared only with the people you send it to.</p>

@@ -289,3 +289,12 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 .people .who .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .people .who .meta small { display: inline; }
 .people li > .who, .people .who .meta small { overflow-wrap: anywhere; }
+
+/* Google Sheets: the one-time offer after sign-in, and the card on Projections. */
+.offer p { margin: 0; font-size: 14px; }
+.offer-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.sheet-card { margin-top: 16px; }
+.sheet-card .hint { font-size: 13px; }
+.sheet-card .hint.err { color: var(--danger); }
+.sheet-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.sheet-actions a.btn { text-decoration: none; }
