@@ -52,7 +52,9 @@ Plans, people and response links are saved in your browser's `localStorage`.
 2. **APIs & Services → Library**: enable the **Google Calendar API**.
 3. **APIs & Services → OAuth consent screen**: configure it. Choose **External**, or
    **Internal** for a Workspace-only tool. Add the scope
-   `https://www.googleapis.com/auth/calendar.freebusy`. While the app is in *Testing*,
+   `https://www.googleapis.com/auth/calendar.freebusy`, plus the non-sensitive `openid`,
+   `.../auth/userinfo.email` and `.../auth/userinfo.profile`, which fill in each person's name and email
+   when they sign in. While the app is in *Testing*,
    add each user under **Test users**.
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
    - Application type: **Web application**

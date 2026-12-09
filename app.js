@@ -5,6 +5,9 @@
 
   const SCOPE = "https://www.googleapis.com/auth/calendar.freebusy";
   const PHONE_SCOPE = "https://www.googleapis.com/auth/user.phonenumbers.read";
+  // Basic "Sign in with Google" profile: name and email, non-sensitive. Asked for at every
+  // sign-in so we can fill in "Answer a Summons", but never required.
+  const PROFILE_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/userinfo.profile"];
   const DEFAULT_TITLE = "Dune game time";
   const STORE_KEY = "mentat:v1";
   const TOKEN_KEY = "mentat:token";
@@ -154,7 +157,7 @@
     return new Promise((resolve, reject) => {
       const client = google.accounts.oauth2.initTokenClient({
         client_id: id,
-        scope: needed.join(" "),
+        scope: [...needed, ...PROFILE_SCOPES].join(" "),
         callback: (resp) => {
           if (resp.error) { reject(new Error(resp.error)); return; }
           if (!google.accounts.oauth2.hasGrantedAllScopes(resp, ...needed)) {
@@ -164,6 +167,7 @@
           token = { value: resp.access_token, scope: resp.scope || needed.join(" "), exp: Date.now() + Number(resp.expires_in || 3600) * 1000 };
           sessionStorage.setItem(TOKEN_KEY, JSON.stringify(token));
           renderAuth();
+          profileReady = fillFromGoogleProfile();
           resolve(token.value);
         },
         error_callback: (err) => reject(new Error(err?.type || "popup-error")),
@@ -223,6 +227,7 @@
     btn.textContent = "Computing…";
     try {
       await ensureToken();
+      await profileReady;
       const { start, end } = planWindow();
       upsertPerson({ id: "primary", kind: "me", label: state.me.name ? `${state.me.name} (you)` : "You", enabled: true });
       const targets = state.people.filter((p) => p.kind === "me" || p.kind === "email");
@@ -293,11 +298,12 @@
 
   async function createResponseLink() {
     const btn = $("share-btn");
-    const name = $("my-name").value.trim();
-    if (!name) { showBanner("Add your name so the organizer knows whose availability this is.", "error"); $("my-name").focus(); return; }
     btn.disabled = true;
     try {
       await ensureToken();
+      await profileReady; // signing in fills in your name if it was blank
+      const name = $("my-name").value.trim();
+      if (!name) { showBanner("Add your name so the organizer knows whose availability this is.", "error"); $("my-name").focus(); return; }
       const { start, end } = planWindow();
       const cals = await freeBusy(["primary"], start, end);
       const busy = mergeIntervals((cals.primary?.busy || []).map((b) => [
@@ -1000,21 +1006,49 @@
     if (apple) return numbers.length > 1 ? `sms://open?addresses=${numbers.join(",")}&body=${b}` : `sms:${numbers[0]}&body=${b}`;
     return `sms:${numbers.join(",")}?body=${b}`;
   }
+  async function fetchGooglePhone() {
+    const res = await fetch("https://people.googleapis.com/v1/people/me?personFields=phoneNumbers", {
+      headers: { Authorization: `Bearer ${token.value}` },
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 403
+        ? "Google wouldn't share a phone number (the People API may not be turned on for this app). Type your number in instead."
+        : `Google returned ${res.status}. Type your number in instead.`);
+    }
+    const nums = (await res.json()).phoneNumbers || [];
+    const best = nums.find((n) => n.metadata?.primary) || nums[0];
+    return best ? normalizePhone(best.canonicalForm || best.value) : "";
+  }
+
+  /** After sign-in: fill blank name/email (and phone, if that's already allowed). Never overwrites. */
+  let profileReady = Promise.resolve();
+  async function fillFromGoogleProfile() {
+    try {
+      const res = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+        headers: { Authorization: `Bearer ${token.value}` },
+      });
+      if (!res.ok) return;
+      const u = await res.json();
+      let changed = false;
+      if (!$("my-name").value.trim() && (u.given_name || u.name)) { $("my-name").value = u.given_name || u.name; changed = true; }
+      if (!$("my-email").value.trim() && u.email) { $("my-email").value = u.email; changed = true; }
+      if (!$("my-phone").value.trim() && tokenHas([PHONE_SCOPE])) {
+        try { const phone = await fetchGooglePhone(); if (phone) { $("my-phone").value = phone; changed = true; } } catch (_) { /* button still works */ }
+      }
+      if (!changed) return;
+      saveMe();
+      const me = state.people.find((p) => p.kind === "me");
+      if (me && state.me.name) { me.label = `${state.me.name} (you)`; save(); }
+      render();
+    } catch (_) { /* profile is a convenience: ignore failures */ }
+  }
+
   async function fillPhoneFromGoogle() {
     try {
       await ensureToken([PHONE_SCOPE]);
-      const res = await fetch("https://people.googleapis.com/v1/people/me?personFields=phoneNumbers", {
-        headers: { Authorization: `Bearer ${token.value}` },
-      });
-      if (!res.ok) {
-        throw new Error(res.status === 403
-          ? "Google wouldn't share a phone number (the People API may not be turned on for this app). Type your number in instead."
-          : `Google returned ${res.status}. Type your number in instead.`);
-      }
-      const nums = (await res.json()).phoneNumbers || [];
-      const best = nums.find((n) => n.metadata?.primary) || nums[0];
-      if (!best) { showBanner("There's no phone number on your Google profile. Type it in instead.", "error"); return; }
-      $("my-phone").value = normalizePhone(best.canonicalForm || best.value);
+      const phone = await fetchGooglePhone();
+      if (!phone) { showBanner("There's no phone number on your Google profile. Type it in instead.", "error"); return; }
+      $("my-phone").value = phone;
       saveMe();
       showBanner("Filled in your number from your Google profile.");
     } catch (e) {
