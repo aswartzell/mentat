@@ -27,7 +27,7 @@ mentats of Frank Herbert's *Dune*: sand-and-spice colors, dunes at dusk, and a b
   3. **Share their calendar:** in Google Calendar settings, share their calendar's free/busy with
      your email ("See only free/busy"), then text you their Google email. You add that email under
      *The Summoned* and Mentat reads their free/busy directly. They never sign in to Mentat.
-     Until they've shared, they show "Not shared with you yet"
+     Until they've shared, they show "Not shared with you yet".
 - **Pick a time.** Choose which days of the week count (Saturday and Sunday by default, for
   game day) and how long the session runs (4 hours by default). Start times are either
   **fixed blocks** (by default 8am, 10am, 12pm, 2pm, 4pm and 6pm, which makes 8–12, 10–2, 12–4,
