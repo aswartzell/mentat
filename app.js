@@ -10,6 +10,8 @@
 
   const SCOPE = "https://www.googleapis.com/auth/calendar.freebusy";
   const PHONE_SCOPE = "https://www.googleapis.com/auth/user.phonenumbers.read";
+  // Opt-in Google Sheets copy: drive.file lets Mentat open only the files it creates, nothing else in Drive.
+  const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
   // Basic "Sign in with Google" profile: name and email, non-sensitive. Used to fill in blank fields.
   const PROFILE_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/userinfo.profile"];
   const DEFAULT_TITLE = "Dune game time";
@@ -130,6 +132,8 @@
   const freshState = () => ({
     view: "organize", plan: defaultPlan(), people: [], me: {}, myPicks: [],
     invite: null, answer: { name: "", email: "", picks: [], forRef: "", sentAt: 0 },
+    drive: { on: false, asked: false }, // the organizer's choice about Google Sheets; kept across plans
+    sheet: null, // { id, url, planId, at }: this plan's spreadsheet
   });
 
   /**
@@ -144,6 +148,7 @@
     if (!s || !s.plan) return freshState();
     const out = { ...freshState(), ...s, plan: { ...defaultPlan(), ...s.plan } };
     out.answer = { ...freshState().answer, ...(s.answer || {}) };
+    out.drive = { ...freshState().drive, ...(s.drive || {}) };
     if (!s.plan.id) migrateOld(out, s);
     return out;
   }
@@ -167,7 +172,12 @@
     }
     delete out.manualFree;
   }
-  function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+  function store() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+  /** Save locally and, if the organizer turned on Google Sheets, queue an update of their sheet. */
+  function save() {
+    store();
+    if (state.drive.on && currentView() === "organize") scheduleSheetSync();
+  }
 
   function planWindow(plan) {
     return {
@@ -265,6 +275,7 @@
           renderAuth();
           profileReady = fillFromGoogleProfile();
           resolve(token.value);
+          afterSignIn(needed);
         },
         error_callback: (err) => reject(new Error(err?.type || "popup-error")),
       });
@@ -278,6 +289,7 @@
     sessionStorage.removeItem(TOKEN_KEY);
     orgPicker.forget();
     attPicker.forget();
+    $("drive-offer").hidden = true;
     renderAuth();
     renderAll();
   }
@@ -306,6 +318,226 @@
       Object.assign(out, (await res.json()).calendars || {});
     }
     return out;
+  }
+
+  /* ---------------- Google Sheets (opt-in, organizer only) ----------------
+   * The organizer can keep a copy of the plan in a spreadsheet in their own Drive.
+   * Local storage stays the source of truth: each update rewrites Mentat's tabs from it.
+   * Access tokens last about an hour and can't be renewed in the background, so the
+   * sheet is updated only while the organizer has Mentat open and is signed in. */
+
+  const SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets";
+  const TABS = ["Best times", "Responses", "Grid", "Plan"];
+  let sheetTimer = null, sheetBusy = false, sheetAgain = false, sheetDirty = false, sheetErr = "";
+
+  const canSync = () => state.drive.on && tokenHas([DRIVE_SCOPE]);
+  const sheetName = () => `Mentat · ${planTitle(state.plan)}`;
+  const quoteTab = (t) => `'${t.replace(/'/g, "''")}'`;
+
+  /** Something changed: update the sheet shortly (changes come in bursts, e.g. typing a title). */
+  function scheduleSheetSync(delay = 2500) {
+    sheetDirty = true;
+    renderSheet();
+    if (!canSync()) return;
+    clearTimeout(sheetTimer);
+    sheetTimer = setTimeout(() => syncSheet(), delay);
+  }
+
+  /** After any organizer sign-in: update the sheet, or offer it once. */
+  function afterSignIn(scopes) {
+    if (currentView() !== "organize") return;
+    if (state.drive.on) { if (!scopes.includes(DRIVE_SCOPE)) syncSheet(); return; }
+    if (!state.drive.asked) $("drive-offer").hidden = false;
+  }
+
+  async function sheetsApi(path, method = "GET", body) {
+    const res = await fetch(SHEETS_API + path, {
+      method,
+      headers: { Authorization: `Bearer ${token.value}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (res.ok) return res.json();
+    let msg = `Google Sheets returned ${res.status}.`, reason = "";
+    try { const e = (await res.json()).error; msg = e.message || msg; reason = JSON.stringify(e.details || "") + (e.status || ""); } catch (_) { /* ignore */ }
+    if (res.status === 401) {
+      token = null; sessionStorage.removeItem(TOKEN_KEY); renderAuth();
+      msg = "Your Google session expired. Sign in again to update the sheet.";
+    } else if (res.status === 403 && /SERVICE_DISABLED|has not been used|is disabled/i.test(msg + reason)) {
+      msg = "Google Sheets isn't turned on for this copy of Mentat. Its Google Cloud project needs the Google Sheets API enabled (see the README).";
+    }
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+
+  /** Make this plan's spreadsheet, with bold frozen headers and Free/Busy colors on the grid. */
+  async function createSheet() {
+    const r = await sheetsApi("", "POST", {
+      properties: { title: sheetName() },
+      sheets: TABS.map((title, i) => ({ properties: { sheetId: i + 1, title, gridProperties: { frozenRowCount: 1 } } })),
+    });
+    const s = { id: r.spreadsheetId, url: r.spreadsheetUrl, planId: state.plan.id, at: 0 };
+    state.sheet = s;
+    store(); // remember it at once, so a failure below can't lead to a second sheet
+    const color = (rgb, text) => ({
+      addConditionalFormatRule: {
+        index: 0,
+        rule: {
+          ranges: [{ sheetId: 3, startRowIndex: 1, startColumnIndex: 6 }],
+          booleanRule: { condition: { type: "TEXT_EQ", values: [{ userEnteredValue: text }] }, format: { backgroundColor: rgb } },
+        },
+      },
+    });
+    try {
+      await sheetsApi(`/${encodeURIComponent(s.id)}:batchUpdate`, "POST", {
+        requests: [
+          ...TABS.map((_, i) => ({
+            repeatCell: {
+              range: { sheetId: i + 1, startRowIndex: 0, endRowIndex: 1 },
+              cell: { userEnteredFormat: { textFormat: { bold: true } } },
+              fields: "userEnteredFormat.textFormat.bold",
+            },
+          })),
+          color({ red: 0.8, green: 0.88, blue: 0.98 }, "Free"),
+          color({ red: 0.96, green: 0.91, blue: 0.84 }, "Busy"),
+        ],
+      });
+    } catch (_) { /* formatting is a nicety */ }
+    return s;
+  }
+
+  /** Bring the sheet up to date. interactive: from a tap, so it may ask Google for permission. */
+  async function syncSheet(interactive) {
+    if (sheetBusy) { sheetAgain = true; return; }
+    if (!interactive && !canSync()) { renderSheet(); return; }
+    clearTimeout(sheetTimer);
+    sheetBusy = true;
+    sheetErr = "";
+    renderSheet();
+    try {
+      if (interactive) {
+        await ensureToken([DRIVE_SCOPE]);
+        $("drive-offer").hidden = true;
+        state.drive = { on: true, asked: true };
+        store();
+      }
+      let s = state.sheet && state.sheet.planId === state.plan.id ? state.sheet : null;
+      let meta = null;
+      if (s) {
+        try {
+          meta = await sheetsApi(`/${encodeURIComponent(s.id)}?fields=properties.title,sheets.properties.title`);
+        } catch (e) {
+          if (e.status !== 404) throw e;
+          s = null; // deleted from Drive: start a new one
+        }
+      }
+      const created = !s;
+      if (!s) s = await createSheet();
+      const id = encodeURIComponent(s.id);
+      const reqs = [];
+      if (meta) {
+        if (meta.properties?.title !== sheetName()) reqs.push({ updateSpreadsheetProperties: { properties: { title: sheetName() }, fields: "title" } });
+        const have = (meta.sheets || []).map((x) => x.properties.title);
+        for (const title of TABS) if (!have.includes(title)) reqs.push({ addSheet: { properties: { title, gridProperties: { frozenRowCount: 1 } } } });
+      }
+      if (reqs.length) await sheetsApi(`/${id}:batchUpdate`, "POST", { requests: reqs });
+      const data = sheetData();
+      await sheetsApi(`/${id}/values:batchClear`, "POST", { ranges: TABS.map(quoteTab) });
+      // RAW: names come from friends' reply links, so nothing is ever read as a formula.
+      await sheetsApi(`/${id}/values:batchUpdate`, "POST", {
+        valueInputOption: "RAW",
+        data: TABS.map((t) => ({ range: `${quoteTab(t)}!A1`, values: data[t] })),
+      });
+      s.at = Date.now();
+      state.sheet = s;
+      sheetDirty = false;
+      store();
+      if (interactive || created) showBanner(created ? "Made a Google Sheet in your Drive. Mentat updates it whenever answers come in or the plan changes." : "The sheet is up to date.");
+    } catch (e) {
+      if (!quietErr(e)) {
+        sheetErr = e.message;
+        if (interactive) showBanner(e.message, "error");
+      }
+    } finally {
+      sheetBusy = false;
+      renderSheet();
+      if (sheetAgain) { sheetAgain = false; scheduleSheetSync(300); }
+    }
+  }
+
+  /** Every tab's rows, from what's in this browser. */
+  function sheetData() {
+    const plan = state.plan, tz = plan.tz;
+    const people = counted();
+    const names = (list) => list.map((p) => p.label).join(", ");
+    const stamp = (t) => (t ? fmt(t, tz, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+    const slots = [];
+    for (const d of visibleDays(plan)) {
+      for (const m of candidateStarts()) slots.push({ d, m, a: zonedToUtc(d, m, tz), b: zonedToUtc(d, m + plan.duration, tz) });
+    }
+    const freeCount = (a) => (a ? slots.filter((x) => freeIn(a, x.a, x.b) === true).length : "");
+
+    const best = [["Rank", "When", "Free", "Of", "Who's free", "Busy", "Unknown"]];
+    bestTimes(people).forEach((c, i) => best.push([i + 1, fmtRange(c.a, c.b, tz), c.free.length, c.total, names(c.free), names(c.busy), names(c.unknown)]));
+    if (best.length === 1) best.push(["", people.length ? "No common hour yet" : "No answers yet"]);
+
+    const responses = [["Name", "Status", "Answered", "Invited", "Mobile", "Calendar email", "Blocks free", "Counted"]];
+    const mine = picksToBusy(plan, state.myPicks);
+    responses.push([`${state.me.name || "You"} (you)`, mine.n ? "Marked" : "Not marked yet", "", "", state.me.phone || "", state.me.email || "", mine.n ? freeCount(mine) : "", mine.n ? "Yes" : "No"]);
+    for (const p of state.people) {
+      const a = availability(p);
+      let status = p.invitedAt ? "Waiting" : "Not invited yet";
+      if (p.resp) status = p.resp.sig && p.resp.sig !== planSig(plan) ? "Answered (earlier plan)" : "Answered";
+      else if (p.calEmail) status = p.cal?.status === "ok" ? "Calendar shared" : p.cal?.status === "error" ? p.cal.error : "Calendar not read yet";
+      responses.push([p.name, status, stamp(a?.at), stamp(p.invitedAt), p.phone || "", p.calEmail || "", freeCount(a), p.enabled !== false && a ? "Yes" : "No"]);
+    }
+
+    const grid = [["Day", "Date", "Start", "End", "Free", "Of", ...people.map((p) => p.label)]];
+    for (const x of slots) {
+      const r = evaluate(x.a, x.b, people);
+      const marks = people.map((p) => { const f = freeIn(p, x.a, x.b); return f === null ? "?" : f ? "Free" : "Busy"; });
+      grid.push([DAY_NAMES[dayOfWeek(x.d)], x.d, fmtMin(x.m), fmtMin(x.m + plan.duration), r.free.length, r.total, ...marks]);
+    }
+
+    const info = [
+      ["Plan", planTitle(plan)],
+      ["When", describePlan(plan)],
+      ["Start times", plan.startMode === "any" ? `Any time from ${fmtMin(hhmmToMin(plan.workStart))} to ${fmtMin(hhmmToMin(plan.workEnd))}` : plan.blocks.map(fmtMin).join(", ")],
+      ["Time zone", tz.replace(/_/g, " ")],
+      ["Organizer", state.me.name || ""],
+      ["Answered", `${state.people.filter(answered).length} of ${state.people.length}`],
+      ["Updated", fmt(Date.now(), tz, { dateStyle: "medium", timeStyle: "short" })],
+      ["", ""],
+      ["About", "Mentat rewrites these four tabs each time it updates. Add your own tabs for notes. In the grid, ? means outside the dates someone answered for."],
+      ["Made with", baseUrl()],
+    ];
+    return { "Best times": best, Responses: responses, Grid: grid, Plan: info };
+  }
+
+  function renderSheet() {
+    const on = state.drive.on, s = state.sheet && state.sheet.planId === state.plan.id ? state.sheet : null;
+    $("sheet-connect").hidden = on;
+    $("sheet-open").hidden = !on || !s;
+    $("sheet-sync").hidden = !on;
+    $("sheet-stop").hidden = !on;
+    if (s) $("sheet-open").href = s.url;
+    $("sheet-sync").disabled = sheetBusy;
+    $("sheet-sync").textContent = sheetBusy ? "Updating…" : !hasToken() ? "Sign in to update" : "Update now";
+    const st = $("sheet-status");
+    st.classList.toggle("err", !!sheetErr && on);
+    if (!on) {
+      st.textContent = s
+        ? "Off. Your sheet is still in your Google Drive; turn this back on to keep updating it."
+        : "Optional. Keep the answers and projections in a Google Sheet in your own Drive, updated as answers arrive. Mentat can open only the sheets it makes, nothing else in your Drive. Everything works without it.";
+    } else if (sheetBusy) st.textContent = s ? "Updating your sheet…" : "Making your sheet…";
+    else if (sheetErr) st.textContent = sheetErr;
+    else if (!canSync()) {
+      st.textContent = hasToken()
+        ? "Tap Update now to let Mentat reach your sheet again."
+        : `Sign in to Google to update your sheet${sheetDirty ? " with the latest changes" : ""}. Until then, everything is still saved in this browser.`;
+    }
+    else if (!s) st.textContent = "Your sheet will be made in a moment.";
+    else st.textContent = sheetDirty ? "Changes waiting to be saved to your sheet…" : `Your sheet is up to date (updated ${ago(s.at)}).`;
   }
 
   /* ---------------- Block picker (shared by organizer and attendee) ---------------- */
@@ -676,6 +908,7 @@
     $("organize").hidden = attend;
     $("tabs").hidden = attend;
     $("attend").hidden = !attend;
+    if (attend) $("drive-offer").hidden = true;
     $("auth").hidden = attend; // attendees get their own "Check my Google Calendar" button
     document.body.classList.toggle("attending", attend);
     $("preview-bar").hidden = !preview;
@@ -691,6 +924,7 @@
     $("signin-btn").hidden = signedIn;
     $("signout-btn").hidden = !signedIn;
     $("auth-status").textContent = signedIn ? "Signed in to Google" : "Not signed in";
+    renderSheet();
   }
 
   function renderPlanInputs() {
@@ -720,6 +954,7 @@
     renderSummoned();
     renderProjections();
     renderBadges();
+    renderSheet();
   }
 
   function renderBadges() {
@@ -1399,9 +1634,25 @@
 
     // Auth
     $("signin-btn").addEventListener("click", async () => {
-      try { await ensureToken(); await profileReady; renderAll(); refreshCalendars(); } catch (e) { if (!quietErr(e)) showBanner(e.message, "error"); }
+      try { await ensureToken(state.drive.on ? [DRIVE_SCOPE] : []); await profileReady; renderAll(); refreshCalendars(); } catch (e) { if (!quietErr(e)) showBanner(e.message, "error"); }
     });
     $("signout-btn").addEventListener("click", signOut);
+
+    // Google Sheets (opt-in)
+    for (const id of ["offer-yes", "sheet-connect", "sheet-sync"]) $(id).addEventListener("click", () => syncSheet(true));
+    $("offer-no").addEventListener("click", () => {
+      state.drive.asked = true;
+      store();
+      $("drive-offer").hidden = true;
+    });
+    $("sheet-stop").addEventListener("click", () => {
+      state.drive.on = false;
+      sheetDirty = false;
+      clearTimeout(sheetTimer);
+      store();
+      renderSheet();
+      showBanner("Mentat stopped updating the sheet. It stays in your Google Drive; turn this back on anytime to pick up where it left off.");
+    });
 
     // Settings
     $("save-client-id").addEventListener("click", () => {
@@ -1412,9 +1663,10 @@
     $("load-demo").addEventListener("click", loadDemo);
     const startOver = () => {
       if (!confirm("Remove everyone, their answers and your picks, and start a new plan?")) return;
-      const keepMe = state.me;
-      state = { ...freshState(), me: keepMe };
-      save();
+      const keep = { me: state.me, drive: state.drive }; // a new plan gets a new sheet
+      state = { ...freshState(), ...keep };
+      sheetDirty = false;
+      store();
       orgPicker.forget();
       tab = "gathering";
       hideBanner();
@@ -1454,6 +1706,7 @@
     window.addEventListener("hashchange", handleHash);
     showView(currentView());
     handleHash();
+    if (state.drive.on && currentView() === "organize") syncSheet(); // catch up when already signed in
     checkForUpdate();
     // Phones keep tabs alive for days: check again whenever the page comes back into view.
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForUpdate(); });
