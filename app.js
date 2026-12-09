@@ -751,7 +751,7 @@
         const x = b64d(h.slice(3));
         applyPlanPayload(x);
         save();
-        showBanner(`${x.f ? x.f + " summons you" : "You have been summoned"} to share availability${x.t ? ` for “${x.t}”` : ""}. Enter your name below, pick one of the three ways to share when you're free, and send back what it gives you.`);
+        showBanner(`${x.f ? x.f + " summons you" : "You have been summoned"} to share availability${x.t ? ` for “${x.t}”` : ""}. Enter your name below, tap the blocks you're free (or use one of the other two ways), and send back the link it gives you.`);
         setTimeout(() => $("respond-section").scrollIntoView({ behavior: "smooth" }), 100);
       } catch (_) { showBanner("That invite link is damaged.", "error"); }
     } else if (h.startsWith("#r=")) {

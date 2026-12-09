@@ -44,7 +44,7 @@
           <li><b>Introduce yourself.</b> Fill in your name, Google email and mobile number under <i>Answer a Summons</i>. Invite links carry them, so friends know who's asking and whose calendar to share with.</li>
           <li><b>Set the gathering.</b> Pick the start date, how far ahead to look, the days (Sat and Sun by default), how long you'll play, and the start-time blocks.</li>
           <li><b>Add your own calendar.</b> Sign in with Google and tap <i>Begin the computation</i>.</li>
-          <li><b>Summon the group.</b> Tap <i>Text invite</i> (or <i>Copy invite link</i>) and send it. Each friend answers one of three ways: Google sign-in, tapping free blocks by hand, or sharing their calendar with you.</li>
+          <li><b>Summon the group.</b> Tap <i>Text invite</i> (or <i>Copy invite link</i>) and send it. Each friend answers one of three ways: tapping the blocks they're free (the default), filling in from their Google Calendar, or sharing their calendar with you.</li>
           <li><b>Gather the replies.</b> Paste each response link under <i>The Summoned</i> and tap <i>Add</i>. For friends who shared their calendar, add their Google email instead. Then tap <i>Begin the computation</i> to refresh.</li>
           <li><b>Name the hour.</b> <i>Mentat Projections</i> lists the best blocks: blue means everyone's free. Tap <i>Text group</i> to propose one, then <i>Add to Google Calendar</i> to lock it in.</li>
         </ol>
@@ -151,16 +151,16 @@
             <button id="phone-from-google" type="button" class="btn ghost" title="Use the phone number on your Google profile">From Google</button>
           </span>
         </label>
-        <div class="way">
-          <h3>1 · With Google <span class="muted">(quickest)</span></h3>
-          <p class="hint">Sign in once. Mentat reads only when you're busy.</p>
-          <button id="share-btn" class="btn primary block">Create my response link</button>
-        </div>
-        <details id="manual-way" class="way">
-          <summary>2 · Mark my free blocks by hand</summary>
-          <p class="hint">No Google needed. Tap every block you could play, then create your link.</p>
+        <details id="manual-way" class="way" open>
+          <summary>1 · Mark my free blocks</summary>
+          <p class="hint">Tap every block you could play, then create your link. No sign-in needed.</p>
           <div id="manual-days" class="manual-days"></div>
           <button id="manual-btn" class="btn primary block">Create my response link</button>
+        </details>
+        <details id="google-way" class="way">
+          <summary>2 · Fill in from my Google Calendar</summary>
+          <p class="hint">Sign in with Google and Mentat works out your free blocks from when you're busy. It never sees event details.</p>
+          <button id="share-btn" class="btn primary block">Create my response link</button>
         </details>
         <details id="sharecal-way" class="way">
           <summary>3 · Share my calendar instead</summary>
