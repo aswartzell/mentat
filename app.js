@@ -5,7 +5,7 @@
 
   const SCOPE = "https://www.googleapis.com/auth/calendar.freebusy";
   const PHONE_SCOPE = "https://www.googleapis.com/auth/user.phonenumbers.read";
-  const DEFAULT_TITLE = "Dune game night";
+  const DEFAULT_TITLE = "Dune game time";
   const STORE_KEY = "mentat:v1";
   const TOKEN_KEY = "mentat:token";
   const CLIENT_ID_KEY = "mentat:clientId";
