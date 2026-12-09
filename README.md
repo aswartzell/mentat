@@ -18,8 +18,8 @@ get a single screen.
 
 1. **The Gathering.** Set the plan: title, start date, how far ahead to look, which days of
    the week (Saturday and Sunday by default), how long you'll play (4 hours by default) and the
-   start times, either **fixed blocks** (8am, 10am, 12pm, 2pm, 4pm and 6pm by default, which
-   makes 8–12, 10–2, … 6–10) or **any time in a range**. Fill in your name, mobile number and
+   start times, either **fixed blocks** (9am, 10am, 11am and 12pm by default, which
+   makes 9–1, 10–2, 11–3 and 12–4) or **any time in a range**. Fill in your name, mobile number and
    Google email under **You**: invites carry them so answers come straight back to you. Then tap
    the blocks *you* could play (optionally **Check my Google Calendar** grays out clashes).
 2. **The Summoned.** A response tracker. Add everyone you're expecting with their mobile from

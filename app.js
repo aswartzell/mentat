@@ -125,7 +125,7 @@
   const defaultPlan = () => ({
     id: newId(""), title: "", startDate: todayIn(browserTz), days: 28, workStart: "12:00", workEnd: "23:00",
     duration: 240, step: 30, tz: browserTz, daysOfWeek: [6, 0],
-    startMode: "blocks", blocks: [480, 600, 720, 840, 960, 1080],
+    startMode: "blocks", blocks: [540, 600, 660, 720],
   });
   const freshState = () => ({
     view: "organize", plan: defaultPlan(), people: [], me: {}, myPicks: [],
