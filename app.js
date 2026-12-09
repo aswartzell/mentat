@@ -1,12 +1,16 @@
-/* Mentat: coordinate schedules from Google Calendar free/busy.
- * Everything runs in the browser. No build step, no backend. */
+/* Mentat: coordinate schedules from Google Calendar free/busy and hand-marked blocks.
+ * Everything runs in the browser. No build step, no backend.
+ *
+ * Two views:
+ *  - Organizer: three tabs (The Gathering → The Summoned → Projections).
+ *  - Attendee: opened from an invite link (#p=…); one screen, pick blocks, "Send to <organizer>".
+ * Answers travel back as reply links (#r=…) that the organizer taps in Messages. */
 (() => {
   "use strict";
 
   const SCOPE = "https://www.googleapis.com/auth/calendar.freebusy";
   const PHONE_SCOPE = "https://www.googleapis.com/auth/user.phonenumbers.read";
-  // Basic "Sign in with Google" profile: name and email, non-sensitive. Asked for at every
-  // sign-in so we can fill in "Answer a Summons", but never required.
+  // Basic "Sign in with Google" profile: name and email, non-sensitive. Used to fill in blank fields.
   const PROFILE_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/userinfo.profile"];
   const DEFAULT_TITLE = "Dune game time";
   const STORE_KEY = "mentat:v1";
@@ -14,6 +18,8 @@
   const CLIENT_ID_KEY = "mentat:clientId";
   const MIN = 60000;
   const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const DAY_LONG = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+  const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
   const $ = (id) => document.getElementById(id);
   const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -73,6 +79,19 @@
     const t = { hour: "numeric", minute: "2-digit" };
     return `${day}, ${fmt(a, tz, t)} – ${fmt(b, tz, { ...t, timeZoneName: "short" })}`;
   }
+  function fmtMin(m) {
+    const h = Math.floor(m / 60) % 24, mm = m % 60;
+    return `${((h + 11) % 12) + 1}${mm ? ":" + String(mm).padStart(2, "0") : ""}${h < 12 ? "am" : "pm"}`;
+  }
+  function ago(t) {
+    const m = Math.round((Date.now() - t) / MIN);
+    if (m < 1) return "just now";
+    if (m < 60) return `${m} min ago`;
+    const h = Math.round(m / 60);
+    if (h < 24) return `${h} hr ago`;
+    const d = Math.round(h / 24);
+    return `${d} day${d === 1 ? "" : "s"} ago`;
+  }
 
   /* ---------------- Encoding helpers ---------------- */
 
@@ -98,30 +117,99 @@
     }
     return out;
   }
+  const newId = (prefix) => prefix + Math.random().toString(36).slice(2, 9);
+  const normName = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
 
   /* ---------------- State ---------------- */
 
   const defaultPlan = () => ({
-    title: "", startDate: todayIn(browserTz), days: 28, workStart: "12:00", workEnd: "23:00",
-    duration: 240, step: 30, tz: browserTz, daysOfWeek: [6, 0], from: "",
+    id: newId(""), title: "", startDate: todayIn(browserTz), days: 28, workStart: "12:00", workEnd: "23:00",
+    duration: 240, step: 30, tz: browserTz, daysOfWeek: [6, 0],
     startMode: "blocks", blocks: [480, 600, 720, 840, 960, 1080],
   });
+  const freshState = () => ({
+    view: "organize", plan: defaultPlan(), people: [], me: {}, myPicks: [],
+    invite: null, answer: { name: "", email: "", picks: [], forRef: "", sentAt: 0 },
+  });
 
+  /**
+   * people[]: { id, name, phone, calEmail, enabled, invitedAt, demo,
+   *   resp: { busy, cover, at, manual, sig } | null   (a reply link)
+   *   cal:  { status, error, busy, cover, at }        (a calendar shared with the organizer) }
+   */
   let state = load();
   function load() {
-    try {
-      const s = JSON.parse(localStorage.getItem(STORE_KEY));
-      if (s && s.plan) return { plan: { ...defaultPlan(), ...s.plan }, people: s.people || [], me: s.me || {} };
-    } catch (_) { /* ignore */ }
-    return { plan: defaultPlan(), people: [], me: {} };
+    let s = null;
+    try { s = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (_) { /* ignore */ }
+    if (!s || !s.plan) return freshState();
+    const out = { ...freshState(), ...s, plan: { ...defaultPlan(), ...s.plan } };
+    out.answer = { ...freshState().answer, ...(s.answer || {}) };
+    if (!s.plan.id) migrateOld(out, s);
+    return out;
+  }
+  /** Saved data from before the organizer/attendee split. */
+  function migrateOld(out, s) {
+    out.plan.id = newId("");
+    if (s.plan.from) { // they were answering someone else's invite
+      out.invite = { ...out.plan, ref: "", fromEmail: s.plan.fromEmail || "", fromPhone: s.plan.fromPhone || "", w: "", wn: "" };
+      out.plan = defaultPlan();
+      out.answer = { name: s.me?.name || "", email: s.me?.email || "", picks: s.manualFree || [], forRef: "", sentAt: 0 };
+      out.view = "attend";
+    } else {
+      out.myPicks = s.manualFree || [];
+    }
+    out.people = [];
+    for (const p of s.people || []) {
+      if (p.kind === "me") continue;
+      const base = { id: newId("p"), name: p.label || p.email || "Someone", phone: p.phone || "", enabled: p.enabled !== false, invitedAt: 0, resp: null, cal: null };
+      if (p.kind === "email") out.people.push({ ...base, calEmail: p.email || p.id, name: p.email || p.id });
+      else if (p.busy && p.cover) out.people.push({ ...base, demo: p.kind === "demo", resp: { busy: p.busy, cover: p.cover, at: Date.now(), manual: !!p.manual, sig: "" } });
+    }
+    delete out.manualFree;
   }
   function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
 
-  function planWindow(plan = state.plan) {
+  function planWindow(plan) {
     return {
       start: zonedToUtc(plan.startDate, 0, plan.tz),
       end: zonedToUtc(addDays(plan.startDate, plan.days), 0, plan.tz),
     };
+  }
+  /** Fingerprint of everything that decides which blocks exist; answers to an older plan are flagged. */
+  function planSig(p) {
+    const s = [p.startDate, p.days, p.tz, [...p.daysOfWeek].sort().join(""), p.duration, p.startMode, p.blocks.join("."), p.workStart, p.workEnd].join("|");
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36);
+  }
+  function visibleDays(plan) {
+    const days = [];
+    for (let i = 0; i < plan.days; i++) {
+      const d = addDays(plan.startDate, i);
+      if (plan.daysOfWeek.includes(dayOfWeek(d))) days.push(d);
+    }
+    return days;
+  }
+  /** The windows people tap: the plan's blocks, or hourly slots for "any time in a range". */
+  function manualSlots(plan) {
+    if (plan.startMode !== "any") return plan.blocks.map((m) => [m, m + plan.duration]);
+    const out = [];
+    for (let m = hhmmToMin(plan.workStart); m + 60 <= hhmmToMin(plan.workEnd); m += 60) out.push([m, m + 60]);
+    return out;
+  }
+  const slotKey = (d, m) => `${d}|${m}`;
+  /** Picks → busy intervals: everything not marked free counts as busy. */
+  function picksToBusy(plan, picks) {
+    const { start, end } = planWindow(plan);
+    const valid = new Map();
+    for (const d of visibleDays(plan)) for (const [a, b] of manualSlots(plan)) valid.set(slotKey(d, a), [zonedToUtc(d, a, plan.tz), zonedToUtc(d, b, plan.tz)]);
+    const keys = (picks || []).filter((k) => valid.has(k));
+    const free = mergeIntervals(keys.map((k) => valid.get(k)).map(([a, b]) => [Math.max(start, a), Math.min(end, b)]));
+    const busy = [];
+    let cur = start;
+    for (const [a, b] of free) { if (a > cur) busy.push([cur, a]); cur = Math.max(cur, b); }
+    if (cur < end) busy.push([cur, end]);
+    return { busy, cover: [start, end], n: keys.length };
   }
 
   /* ---------------- Google auth ---------------- */
@@ -139,15 +227,15 @@
     return cfg.startsWith("__") ? "" : cfg;
   }
   const hasToken = () => !!token && token.exp > Date.now() + 30000;
-
   const tokenHas = (scopes) => hasToken() && scopes.every((s) => (token.scope || SCOPE).split(" ").includes(s));
+  const quietErr = (e) => e.message === "no-client-id" || e.message === "gis-not-loaded";
 
   function ensureToken(extraScopes = []) {
     const needed = [SCOPE, ...extraScopes];
     if (tokenHas(needed)) return Promise.resolve(token.value);
     const id = clientId();
     if (!id) {
-      showBanner("Google sign-in isn't configured yet. Add an OAuth Client ID in Settings (see the README), or click “Load demo data” to try the app.", "error");
+      showBanner("Google sign-in isn't configured yet. Add an OAuth Client ID in Settings (see the README), or just tap your blocks.", "error");
       return Promise.reject(new Error("no-client-id"));
     }
     if (!window.google?.accounts?.oauth2) {
@@ -180,10 +268,10 @@
     if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token.value, () => {});
     token = null;
     sessionStorage.removeItem(TOKEN_KEY);
-    state.people = state.people.filter((p) => p.kind !== "me");
-    save();
+    orgPicker.forget();
+    attPicker.forget();
     renderAuth();
-    render();
+    renderAll();
   }
 
   async function freeBusy(ids, tMin, tMax) {
@@ -212,144 +300,291 @@
     return out;
   }
 
-  /* ---------------- People ---------------- */
+  /* ---------------- Block picker (shared by organizer and attendee) ---------------- */
 
-  function upsertPerson(p) {
-    const i = state.people.findIndex((x) => x.id === p.id);
-    if (i >= 0) state.people[i] = { ...state.people[i], ...p };
-    else if (p.kind === "me") state.people.unshift(p);
-    else state.people.push(p);
-  }
+  /**
+   * Tap-to-pick blocks, with an optional "Check my Google Calendar" that grays out clashes.
+   * o: { box, btn, status, plan(), picks(), setPicks(arr), idle }
+   */
+  function makePicker(o) {
+    let busy = null, timer = null;
+    const clash = (a, b) => !!busy && a >= busy.cover[0] && b <= busy.cover[1] && busy.busy.some(([x, y]) => x < b && y > a);
 
-  async function refreshAvailability() {
-    const btn = $("refresh-btn");
-    btn.disabled = true;
-    btn.textContent = "Computing…";
-    try {
-      await ensureToken();
-      await profileReady;
-      const { start, end } = planWindow();
-      upsertPerson({ id: "primary", kind: "me", label: state.me.name ? `${state.me.name} (you)` : "You", enabled: true });
-      const targets = state.people.filter((p) => p.kind === "me" || p.kind === "email");
-      targets.forEach((p) => { p.status = "loading"; });
-      renderPeople();
-      const cals = await freeBusy(targets.map((p) => p.id), start, end);
-      for (const p of targets) {
-        const c = cals[p.id];
-        if (!c || (c.errors && c.errors.length)) {
-          const reason = c?.errors?.[0]?.reason;
-          p.status = "error";
-          p.error = reason === "notFound" ? "Not shared with you yet" : (reason || "No data");
-          p.busy = null;
-        } else {
-          p.status = "ok";
-          p.error = "";
-          p.busy = mergeIntervals(c.busy.map((b) => [Date.parse(b.start), Date.parse(b.end)]));
-          p.cover = [start, end];
+    function render() {
+      const plan = o.plan();
+      const box = $(o.box);
+      box.replaceChildren();
+      if (!plan) return;
+      const sel = new Set(o.picks());
+      const tz = plan.tz, blocks = plan.startMode !== "any", now = Date.now();
+      let clashes = 0;
+      for (const d of visibleDays(plan)) {
+        const slots = manualSlots(plan).filter(([a]) => zonedToUtc(d, a, tz) > now);
+        if (!slots.length) continue;
+        const row = el("div", "manual-day");
+        const label = el("div", "manual-label");
+        label.textContent = fmt(zonedToUtc(d, 720, tz), tz, { weekday: "long", month: "short", day: "numeric" });
+        const chips = el("div", "chips");
+        for (const [a, b] of slots) {
+          const key = slotKey(d, a);
+          const chip = el("button", "chip" + (sel.has(key) ? " on" : ""));
+          chip.type = "button";
+          chip.textContent = blocks ? `${fmtMin(a)}–${fmtMin(b)}` : fmtMin(a);
+          if (clash(zonedToUtc(d, a, tz), zonedToUtc(d, b, tz))) {
+            chip.disabled = true;
+            chip.classList.add("conflict");
+            chip.title = "Clashes with your Google Calendar";
+            chip.setAttribute("aria-label", `${chip.textContent}, clashes with your calendar`);
+            clashes++;
+            chips.append(chip);
+            continue;
+          }
+          chip.setAttribute("aria-pressed", String(sel.has(key)));
+          chip.addEventListener("click", () => {
+            const set = new Set(o.picks());
+            if (set.has(key)) set.delete(key); else set.add(key);
+            o.setPicks([...set]);
+            chip.classList.toggle("on", set.has(key));
+            chip.setAttribute("aria-pressed", String(set.has(key)));
+          });
+          chips.append(chip);
         }
+        row.append(label, chips);
+        box.append(row);
       }
-      hideBanner();
-    } catch (e) {
-      state.people.forEach((p) => { if (p.status === "loading") p.status = ""; });
-      if (e.message !== "no-client-id" && e.message !== "gis-not-loaded") showBanner(e.message, "error");
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "Begin the computation";
-      save();
-      render();
+      if (!box.children.length) {
+        const p = el("p", "hint");
+        p.textContent = "No upcoming days in this plan.";
+        box.append(p);
+      }
+      $(o.btn).textContent = busy ? "Re-check calendar" : "Check my Google Calendar";
+      $(o.status).textContent = !busy ? o.idle
+        : clashes ? `${clashes} block${clashes === 1 ? "" : "s"} clash with your Google Calendar and ${clashes === 1 ? "is" : "are"} grayed out.`
+          : "Checked: nothing in your Google Calendar clashes with these blocks.";
     }
-  }
 
-  function addEmail(raw) {
-    const emails = raw.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
-    let added = 0;
-    for (const email of emails) {
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { showBanner(`“${email}” doesn't look like an email address.`, "error"); continue; }
-      if (state.people.some((p) => p.id === email)) continue;
-      state.people.push({ id: email, kind: "email", label: email, email, enabled: true, status: "" });
-      added++;
+    async function check(quiet) {
+      const plan = o.plan();
+      if (!plan) return;
+      const btn = $(o.btn);
+      btn.disabled = true;
+      if (quiet !== true) $(o.status).textContent = "Checking your calendar…";
+      try {
+        await ensureToken();
+        await profileReady; // sign-in fills in blank names and emails
+        const { start, end } = planWindow(plan);
+        const c = (await freeBusy(["primary"], start, end)).primary;
+        if (!c || (c.errors && c.errors.length)) throw new Error("Google didn't return your calendar's free/busy. Try again, or just tap your blocks.");
+        busy = { cover: [start, end], busy: mergeIntervals(c.busy.map((x) => [Date.parse(x.start), Date.parse(x.end)])) };
+        // Drop any picks that turn out to clash.
+        const slots = manualSlots(plan);
+        o.setPicks(o.picks().filter((k) => {
+          const [d, m] = k.split("|");
+          const s = slots.find(([a]) => a === Number(m));
+          return !s || !clash(zonedToUtc(d, s[0], plan.tz), zonedToUtc(d, s[1], plan.tz));
+        }));
+      } catch (e) {
+        if (quiet !== true && !quietErr(e)) showBanner(e.message, "error");
+      } finally {
+        btn.disabled = false;
+        render();
+      }
     }
-    save();
-    render();
-    if (added && hasToken()) refreshAvailability();
-  }
 
-  /* ---------------- Share links ---------------- */
-
-  function baseUrl() { return location.origin + location.pathname; }
-
-  function planPayload() {
-    const p = state.plan;
-    return { t: p.title, s: p.startDate, n: p.days, a: p.workStart, b: p.workEnd, d: p.duration, g: p.step, z: p.tz, k: p.daysOfWeek.reduce((m, d) => m | (1 << d), 0), m: p.startMode === "any" ? "a" : "b", x: p.blocks, f: state.me.name || "", ...(state.me.email ? { oe: state.me.email } : {}), ...(state.me.phone ? { op: state.me.phone } : {}) };
-  }
-  function applyPlanPayload(x) {
-    state.plan = {
-      ...state.plan,
-      title: String(x.t || ""), startDate: /^\d{4}-\d{2}-\d{2}$/.test(x.s) ? x.s : state.plan.startDate,
-      days: clamp(Number(x.n) || 28, 1, 90), workStart: x.a || "12:00", workEnd: x.b || "23:00",
-      duration: Number(x.d) || 240, step: Number(x.g) || 30, tz: isValidTz(x.z) ? x.z : browserTz,
-      daysOfWeek: Number.isInteger(x.k) && x.k > 0 ? [0, 1, 2, 3, 4, 5, 6].filter((d) => x.k & (1 << d))
-        : x.w !== undefined ? (x.w ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6]) : [6, 0],
-      startMode: x.m === "a" ? "any" : "blocks",
-      blocks: Array.isArray(x.x) && x.x.length ? x.x.map(Number).filter((n) => n >= 0 && n < 1440).slice(0, 24) : defaultPlan().blocks,
-      from: String(x.f || ""), fromEmail: String(x.oe || "").slice(0, 200), fromPhone: normalizePhone(x.op),
+    return {
+      render, check,
+      /** The plan changed: re-check quietly if we'd checked before. */
+      replan() { if (busy && hasToken()) { clearTimeout(timer); timer = setTimeout(() => check(true), 600); } },
+      forget() { busy = null; },
     };
   }
 
-  /** Encode busy intervals into a response link, show it, copy it. */
-  async function finishResponse(name, busy, start, end, extra, summary) {
-    const s = Math.floor(start / MIN);
+  const orgPicker = makePicker({
+    box: "org-days", btn: "org-cal-check", status: "org-cal-status",
+    idle: "Optional: grays out blocks that clash with your calendar.",
+    plan: () => state.plan,
+    picks: () => state.myPicks || [],
+    setPicks: (v) => { state.myPicks = v; save(); renderBadges(); },
+  });
+
+  let preview = null; // { invite, answer } while the organizer previews the attendee view (never saved)
+  const att = () => preview || { invite: state.invite, answer: state.answer };
+  const attPicker = makePicker({
+    box: "att-days", btn: "att-cal-check", status: "att-cal-status",
+    idle: "Optional: grays out blocks that clash with your calendar. Mentat sees only when you're busy, never event details.",
+    plan: () => att().invite,
+    picks: () => att().answer.picks || [],
+    setPicks: (v) => { att().answer.picks = v; if (!preview) save(); },
+  });
+
+  /* ---------------- People ---------------- */
+
+  /** What we know about someone's time: their reply wins over a shared calendar. */
+  function availability(p) {
+    if (p.resp) return p.resp;
+    if (p.calEmail && p.cal?.status === "ok") return p.cal;
+    return null;
+  }
+  const answered = (p) => !!availability(p);
+  const waitingPeople = () => state.people.filter((p) => !answered(p));
+
+  function addPerson(name, phone) {
+    name = String(name || "").trim();
+    if (!name) { showBanner("Give them a name.", "error"); return null; }
+    if (state.people.some((p) => normName(p.name) === normName(name))) { showBanner(`${name} is already on the list.`, "error"); return null; }
+    const p = { id: newId("p"), name: name.slice(0, 80), phone: normalizePhone(phone), calEmail: "", enabled: true, invitedAt: 0, resp: null, cal: null };
+    state.people.push(p);
+    save();
+    return p;
+  }
+
+  function addCalendarEmail(raw) {
+    const emails = raw.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
+    let added = 0;
+    for (const email of emails) {
+      if (!EMAIL_RE.test(email)) { showBanner(`“${email}” doesn't look like an email address.`, "error"); continue; }
+      if (state.people.some((p) => (p.calEmail || "").toLowerCase() === email.toLowerCase())) continue;
+      state.people.push({ id: newId("p"), name: email, phone: "", calEmail: email, enabled: true, invitedAt: 0, resp: null, cal: null });
+      added++;
+    }
+    save();
+    renderAll();
+    if (added && hasToken()) refreshCalendars();
+  }
+
+  let calFetchedAt = 0;
+  async function refreshCalendars(interactive) {
+    const targets = state.people.filter((p) => p.calEmail);
+    if (!targets.length) return;
+    if (!hasToken() && !interactive) return;
+    const btn = $("refresh-btn");
+    btn.disabled = true;
+    try {
+      await ensureToken();
+      const { start, end } = planWindow(state.plan);
+      targets.forEach((p) => { p.cal = { ...(p.cal || {}), status: "loading" }; });
+      renderSummoned();
+      const cals = await freeBusy(targets.map((p) => p.calEmail), start, end);
+      for (const p of targets) {
+        const c = cals[p.calEmail];
+        if (!c || (c.errors && c.errors.length)) {
+          const reason = c?.errors?.[0]?.reason;
+          p.cal = { status: "error", error: reason === "notFound" ? "Not shared with you yet" : (reason || "No data") };
+        } else {
+          p.cal = { status: "ok", busy: mergeIntervals(c.busy.map((b) => [Date.parse(b.start), Date.parse(b.end)])), cover: [start, end], at: Date.now() };
+        }
+      }
+      calFetchedAt = Date.now();
+    } catch (e) {
+      targets.forEach((p) => { if (p.cal?.status === "loading") p.cal = null; });
+      if (!quietErr(e)) showBanner(e.message, "error");
+    } finally {
+      btn.disabled = false;
+      save();
+      renderAll();
+    }
+  }
+
+  /* ---------------- Links ---------------- */
+
+  function baseUrl() { return location.origin + location.pathname; }
+
+  function planPayload(person) {
+    const p = state.plan;
+    const x = {
+      t: p.title, s: p.startDate, n: p.days, a: p.workStart, b: p.workEnd, d: p.duration, g: p.step, z: p.tz,
+      k: p.daysOfWeek.reduce((m, d) => m | (1 << d), 0), m: p.startMode === "any" ? "a" : "b", x: p.blocks,
+      i: `${p.id}.${planSig(p)}`, f: state.me.name || "",
+    };
+    if (state.me.email) x.oe = state.me.email;
+    if (state.me.phone) x.op = state.me.phone;
+    if (person) { x.w = person.id; x.wn = person.name; }
+    return x;
+  }
+  const inviteLink = (person) => `${baseUrl()}#p=${b64e(planPayload(person))}`;
+
+  function planFromPayload(x) {
+    return {
+      ...defaultPlan(),
+      title: String(x.t || ""), startDate: /^\d{4}-\d{2}-\d{2}$/.test(x.s) ? x.s : todayIn(browserTz),
+      days: clamp(Number(x.n) || 28, 1, 90), workStart: x.a || "12:00", workEnd: x.b || "23:00",
+      duration: Number(x.d) || 240, step: Number(x.g) || 30, tz: isValidTz(x.z) ? x.z : browserTz,
+      daysOfWeek: Number.isInteger(x.k) && x.k > 0 ? [0, 1, 2, 3, 4, 5, 6].filter((d) => x.k & (1 << d))
+        : x.w === true || x.w === false ? (x.w ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6]) : [6, 0],
+      startMode: x.m === "a" ? "any" : "blocks",
+      blocks: Array.isArray(x.x) && x.x.length ? x.x.map(Number).filter((n) => n >= 0 && n < 1440).slice(0, 24) : defaultPlan().blocks,
+      id: String(x.i || "").split(".")[0], ref: String(x.i || "").slice(0, 40),
+      from: String(x.f || "").slice(0, 80), fromEmail: String(x.oe || "").slice(0, 200), fromPhone: normalizePhone(x.op),
+      w: typeof x.w === "string" ? x.w.slice(0, 20) : "", wn: String(x.wn || "").slice(0, 80),
+    };
+  }
+
+  function responseLink(invite, answer) {
+    const { busy, cover } = picksToBusy(invite, answer.picks);
+    const s = Math.floor(cover[0] / MIN);
     const enc = busy.map(([a, b]) => `${(Math.floor(a / MIN) - s).toString(36)}.${(Math.ceil(b / MIN) - Math.floor(a / MIN)).toString(36)}`).join(",");
-    const payload = { v: 1, n: name, e: $("my-email").value.trim(), s, d: Math.floor(end / MIN), b: enc, ...extra };
-    const phone = normalizePhone($("my-phone").value);
-    if (phone) payload.p = phone;
-    const link = `${baseUrl()}#r=${b64e(payload)}`;
-    $("share-link").value = link;
-    $("share-output").hidden = false;
-    $("share-output").scrollIntoView({ behavior: "smooth", block: "nearest" });
-    await copy(link);
-    showBanner(`Response link copied (${summary}). Send it back to ${state.plan.from || "whoever summoned you"}.`);
+    const payload = { v: 1, n: answer.name, s, d: Math.floor(cover[1] / MIN), b: enc, h: 1 };
+    if (invite.w) payload.w = invite.w;
+    if (invite.ref) payload.i = invite.ref;
+    return `${baseUrl()}#r=${b64e(payload)}`;
   }
 
   function parseResponse(text) {
     const m = String(text).match(/#r=([A-Za-z0-9_-]+)/) || String(text).match(/^([A-Za-z0-9_-]{20,})$/);
-    if (!m) throw new Error("That doesn't look like a Mentat response link.");
+    if (!m) throw new Error("That doesn't look like a Mentat reply link.");
     const x = b64d(m[1]);
-    if (x.v !== 1 || !Number.isFinite(x.s) || !Number.isFinite(x.d) || x.d <= x.s) throw new Error("That response link is damaged.");
+    if (x.v !== 1 || !Number.isFinite(x.s) || !Number.isFinite(x.d) || x.d <= x.s) throw new Error("That reply link is damaged.");
     const busy = [];
     for (const pair of String(x.b || "").split(",").filter(Boolean).slice(0, 5000)) {
       const [o, l] = pair.split(".").map((v) => parseInt(v, 36));
       if (Number.isFinite(o) && Number.isFinite(l)) busy.push([(x.s + o) * MIN, (x.s + o + l) * MIN]);
     }
-    const name = String(x.n || "Someone").slice(0, 80);
-    const email = String(x.e || "").slice(0, 200);
-    const out = {
-      id: `link:${(email || name).toLowerCase()}`, kind: "link", label: name, email,
-      enabled: true, status: "ok", busy: mergeIntervals(busy), cover: [x.s * MIN, x.d * MIN],
+    const ref = String(x.i || "");
+    return {
+      name: String(x.n || "Someone").trim().slice(0, 80) || "Someone",
+      email: String(x.e || "").slice(0, 200), phone: normalizePhone(x.p), // older links carried these
+      w: typeof x.w === "string" ? x.w : "", planId: ref.split(".")[0], sig: ref.split(".")[1] || "",
+      busy: mergeIntervals(busy), cover: [x.s * MIN, x.d * MIN], manual: x.h === 1,
     };
-    const phone = normalizePhone(x.p);
-    if (phone) out.phone = phone; // only set, so re-adding a link never wipes a number typed in by hand
-    out.manual = x.h === 1;
-    return out;
   }
 
   function addResponse(text) {
     try {
-      const p = parseResponse(text);
-      upsertPerson(p);
+      const r = parseResponse(text);
+      let p = (r.w && state.people.find((q) => q.id === r.w))
+        || state.people.find((q) => normName(q.name) === normName(r.name))
+        || (r.email && state.people.find((q) => (q.calEmail || "").toLowerCase() === r.email.toLowerCase()));
+      const isNew = !p, wasAnswered = !!p?.resp;
+      if (!p) {
+        p = { id: newId("p"), name: r.name, phone: r.phone, calEmail: "", enabled: true, invitedAt: 0, resp: null, cal: null };
+        state.people.push(p);
+      } else if (!p.phone && r.phone) p.phone = r.phone;
+      p.resp = { busy: r.busy, cover: r.cover, at: Date.now(), manual: r.manual, sig: r.planId === state.plan.id ? r.sig : "other" };
+      p.enabled = true;
       save();
-      render();
-      showBanner(`Added ${p.label}'s availability.`);
-      return true;
+      let msg = `${isNew ? "Added" : wasAnswered ? "Updated" : "Got"} ${p.name}'s answer ✓`;
+      if (r.planId && r.planId !== state.plan.id) msg += " It was for a different plan, so only days that overlap with this one count.";
+      else if (p.resp.sig && p.resp.sig !== planSig(state.plan)) msg += " They answered before you changed the plan, so some blocks may be missing.";
+      if (isNew && state.people.length > 1) msg += " (New name on the list? If it's someone already there, remove the duplicate.)";
+      return { ok: true, msg };
     } catch (e) {
-      showBanner(e.message, "error");
-      return false;
+      return { ok: false, msg: e.message };
     }
   }
 
   /* ---------------- Scoring ---------------- */
 
-  function counted() { return state.people.filter((p) => p.enabled && p.status === "ok" && p.busy); }
+  /** Everyone whose time we know, shaped for scoring. Includes you, from your own picks. */
+  function counted() {
+    const out = [];
+    const mine = picksToBusy(state.plan, state.myPicks);
+    if (mine.n) out.push({ label: `${state.me.name || "You"} (you)`, busy: mine.busy, cover: mine.cover, me: true });
+    for (const p of state.people) {
+      const a = p.enabled !== false && availability(p);
+      if (a) out.push({ label: p.name, busy: a.busy, cover: a.cover, ref: p });
+    }
+    return out;
+  }
 
   function freeIn(p, a, b) {
     if (!p.cover || a < p.cover[0] || b > p.cover[1]) return null; // unknown
@@ -369,15 +604,18 @@
     return { free, busy, unknown, total: free.length + busy.length };
   }
 
-  function visibleDays() {
-    const days = [];
-    for (let i = 0; i < state.plan.days; i++) {
-      const d = addDays(state.plan.startDate, i);
-      const dow = dayOfWeek(d);
-      if (!state.plan.daysOfWeek.includes(dow)) continue;
-      days.push(d);
-    }
-    return days;
+  function candidateStarts() {
+    const { startMode, blocks, step, duration, workStart, workEnd } = state.plan;
+    if (startMode !== "any") return blocks;
+    const out = [];
+    for (let m = hhmmToMin(workStart); m + duration <= hhmmToMin(workEnd); m += step) out.push(m);
+    return out;
+  }
+  /** Rows the grid shows: the block span, or the chosen range. */
+  function hourRange() {
+    const p = state.plan;
+    if (p.startMode !== "any" && p.blocks.length) return [Math.min(...p.blocks), Math.max(...p.blocks) + p.duration];
+    return [hhmmToMin(p.workStart), hhmmToMin(p.workEnd)];
   }
 
   function bestTimes(people) {
@@ -385,7 +623,7 @@
     const now = Date.now();
     const cands = [];
     const starts = candidateStarts();
-    for (const d of visibleDays()) {
+    for (const d of visibleDays(state.plan)) {
       for (const m of starts) {
         const a = zonedToUtc(d, m, tz), b = zonedToUtc(d, m + duration, tz);
         if (a < now) continue;
@@ -404,13 +642,47 @@
     return picked;
   }
 
-  /* ---------------- Rendering ---------------- */
+  /* ---------------- Views & tabs ---------------- */
+
+  let tab = "gathering";
+  function stageTab() {
+    if (!state.people.length) return "gathering";
+    return waitingPeople().length ? "summoned" : "projections";
+  }
+  function setTab(t) {
+    tab = t;
+    for (const b of $("tabs").querySelectorAll("button")) {
+      const on = b.dataset.tab === t;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", String(on));
+    }
+    for (const name of ["gathering", "summoned", "projections"]) $(`tab-${name}`).hidden = name !== t;
+    if (t === "projections") renderProjections();
+    if (t === "summoned") renderSummoned();
+    if ((t === "summoned" || t === "projections") && hasToken() && Date.now() - calFetchedAt > 120000) refreshCalendars();
+    window.scrollTo({ top: 0 });
+  }
+
+  function showView(v) {
+    const attend = v === "attend";
+    $("organize").hidden = attend;
+    $("tabs").hidden = attend;
+    $("attend").hidden = !attend;
+    $("auth").hidden = attend; // attendees get their own "Check my Google Calendar" button
+    document.body.classList.toggle("attending", attend);
+    $("preview-bar").hidden = !preview;
+    if (attend) renderAttend();
+    else { renderPlanInputs(); renderAll(); setTab(tab); }
+  }
+  const currentView = () => (preview || (state.view === "attend" && state.invite) ? "attend" : "organize");
+
+  /* ---------------- Rendering: organizer ---------------- */
 
   function renderAuth() {
     const signedIn = hasToken();
     $("signin-btn").hidden = signedIn;
     $("signout-btn").hidden = !signedIn;
-    $("auth-status").textContent = signedIn ? "Signed in to Google Calendar" : "Not signed in";
+    $("auth-status").textContent = signedIn ? "Signed in to Google" : "Not signed in";
   }
 
   function renderPlanInputs() {
@@ -427,59 +699,210 @@
     renderBlocksUi();
     $("timezone").value = p.tz;
     renderDow();
-    $("my-name").value = state.me.name || "";
-    $("my-phone").value = state.me.phone || "";
-    $("my-email").value = state.me.email || "";
+    $("org-name").value = state.me.name || "";
+    $("org-phone").value = state.me.phone || "";
+    $("org-email").value = state.me.email || "";
     $("client-id").value = localStorage.getItem(CLIENT_ID_KEY) || "";
   }
 
-  function renderPeople() {
+  function renderAll() {
+    if (currentView() === "attend") { renderAttend(); return; }
+    orgPicker.render();
+    renderPlanWarning();
+    renderSummoned();
+    renderProjections();
+    renderBadges();
+  }
+
+  function renderBadges() {
+    const total = state.people.length, done = state.people.filter(answered).length;
+    const bs = $("badge-summoned");
+    bs.textContent = total ? `${done}/${total}` : "";
+    bs.className = "badge" + (total && done === total ? " done" : "");
+    const bp = $("badge-projections");
+    bp.textContent = total && done === total ? "✓" : "";
+    bp.className = "badge" + (total && done === total ? " done" : "");
+  }
+
+  function renderPlanWarning() {
+    const sig = planSig(state.plan);
+    const stale = state.people.filter((p) => p.resp && p.resp.sig && p.resp.sig !== sig);
+    const w = $("plan-warning");
+    w.hidden = !stale.length;
+    if (stale.length) {
+      w.textContent = `${stale.map((p) => p.name).join(", ")} answered an earlier version of this plan. Their answers still count where the blocks match; nudge them from The Summoned if you changed the days or blocks.`;
+    }
+  }
+
+  function statusOf(p) {
+    if (p.resp) {
+      const stale = p.resp.sig && p.resp.sig !== planSig(state.plan);
+      return { cls: stale ? "warn" : "ok", text: stale ? "Answered · earlier plan" : "Answered" };
+    }
+    if (p.calEmail) {
+      const c = p.cal || {};
+      if (c.status === "ok") return { cls: "ok", text: "Calendar ✓" };
+      if (c.status === "error") return { cls: "err", text: c.error };
+      if (c.status === "loading") return { cls: "", text: "Reading calendar…" };
+      return { cls: "wait", text: hasToken() ? "Calendar · not read yet" : "Calendar · sign in to read" };
+    }
+    if (p.invitedAt) return { cls: "wait", text: `Waiting · invited ${ago(p.invitedAt)}` };
+    return { cls: "none", text: "Not invited yet" };
+  }
+
+  let editing = null;
+  function renderSummoned() {
+    const total = state.people.length, done = state.people.filter(answered).length;
+    $("answered-count").textContent = total ? `${done} of ${total} answered` : "Add everyone you're expecting";
+    $("progress-bar").style.width = total ? `${(done / total) * 100}%` : "0";
+    const waiting = waitingPeople();
+    const withPhone = waiting.filter((p) => p.phone);
+    $("text-waiting").textContent = !total ? "Text the summons"
+      : waiting.length ? `Summon ${waiting.length} waiting`
+        : "Everyone has answered ✓";
+    $("text-waiting").title = withPhone.length < waiting.length
+      ? `${waiting.length - withPhone.length} of them have no mobile number yet, so add them in Messages`
+      : "";
+    $("refresh-btn").hidden = !state.people.some((p) => p.calEmail);
+    $("refresh-btn").textContent = hasToken() ? "Refresh shared calendars" : "Sign in to read shared calendars";
+
     const ul = $("people");
     ul.replaceChildren();
-    if (!state.people.length) {
-      const li = document.createElement("li");
-      li.className = "muted";
-      li.textContent = "No one has been summoned. Sign in and begin the computation to start with your own calendar.";
+    if (!total) {
+      const li = el("li", "empty");
+      li.textContent = "No one yet. Add the people you're expecting below, or just text the summons and answers will add themselves.";
       ul.append(li);
       return;
     }
-    for (const p of state.people) {
-      const li = document.createElement("li");
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.checked = p.enabled !== false;
-      cb.title = "Include in results";
-      cb.addEventListener("change", () => { p.enabled = cb.checked; save(); render(); });
-      const who = document.createElement("span");
-      who.className = "who";
-      who.textContent = p.label;
-      who.title = p.email || p.label;
-      if (p.phone) { const sm = document.createElement("small"); sm.textContent = p.phone; who.append(sm); }
-      const tag = document.createElement("span");
-      tag.className = "tag";
-      tag.textContent = p.kind === "link" && p.manual ? "by hand" : ({ me: "you", email: "calendar", link: "link", demo: "demo" }[p.kind] || "");
-      const st = document.createElement("span");
-      st.className = "state" + (p.status === "error" ? " err" : "");
-      st.textContent = p.status === "loading" ? "…" : p.status === "error" ? p.error : p.status === "ok" ? "✓" : "";
-      const x = document.createElement("button");
-      x.className = "x";
-      x.textContent = "×";
-      x.title = "Remove";
-      x.addEventListener("click", () => { state.people = state.people.filter((q) => q !== p); save(); render(); });
-      const ph = document.createElement("button");
-      ph.className = "ph" + (p.phone ? " has" : "");
-      ph.textContent = "☎";
-      ph.title = p.phone ? `Mobile: ${p.phone} (click to change)` : "Add a mobile number for group texts";
-      ph.addEventListener("click", () => {
-        const v = prompt(`Mobile number for ${p.label}`, p.phone || "");
-        if (v === null) return;
-        p.phone = normalizePhone(v);
-        save();
-        render();
-      });
-      li.append(cb, who, tag, st, ph, x);
-      ul.append(li);
-    }
+    for (const p of state.people) ul.append(p.id === editing ? editRow(p) : personRow(p));
+  }
+
+  function personRow(p) {
+    const li = el("li");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = p.enabled !== false;
+    cb.title = "Include in the projections";
+    cb.setAttribute("aria-label", `Include ${p.name} in the projections`);
+    cb.addEventListener("change", () => { p.enabled = cb.checked; save(); renderProjections(); });
+    const who = el("span", "who");
+    who.textContent = p.name;
+    const st = statusOf(p);
+    const meta = el("span", "meta");
+    const pill = el("span", `pill ${st.cls}`);
+    pill.textContent = st.text;
+    const sub = el("small");
+    sub.textContent = [p.phone || "no mobile", p.calEmail && p.calEmail !== p.name ? p.calEmail : ""].filter(Boolean).join(" · ");
+    meta.append(pill, sub);
+    who.append(meta);
+    const acts = el("span", "row-actions");
+    const inv = el("button", "btn mini");
+    inv.type = "button";
+    inv.textContent = answered(p) ? "Text" : p.invitedAt ? "Nudge" : "Invite";
+    inv.title = answered(p) ? `Text ${p.name} their invite again (to change their answer)` : `Text ${p.name} a personal invite`;
+    inv.addEventListener("click", () => sendPersonalInvite(p));
+    const ed = el("button", "icon");
+    ed.type = "button";
+    ed.textContent = "✎";
+    ed.title = `Edit ${p.name}`;
+    ed.addEventListener("click", () => { editing = p.id; renderSummoned(); });
+    const x = el("button", "icon");
+    x.type = "button";
+    x.textContent = "×";
+    x.title = `Remove ${p.name}`;
+    x.addEventListener("click", () => {
+      if (p.resp && !confirm(`Remove ${p.name} and their answer?`)) return;
+      state.people = state.people.filter((q) => q !== p);
+      save();
+      renderAll();
+    });
+    acts.append(inv, ed, x);
+    li.append(cb, who, acts);
+    return li;
+  }
+
+  function editRow(p) {
+    const li = el("li", "editing");
+    const form = el("form", "edit-form");
+    const field = (label, type, value, ph) => {
+      const l = el("label");
+      l.textContent = label;
+      const i = document.createElement("input");
+      i.type = type;
+      i.value = value || "";
+      i.placeholder = ph;
+      l.append(i);
+      form.append(l);
+      return i;
+    };
+    const n = field("Name", "text", p.name, "Name");
+    const ph = field("Mobile", "tel", p.phone, "+1 555 555 0100");
+    const em = field("Calendar email (if they shared their calendar with you)", "email", p.calEmail, "optional");
+    const row = el("div", "btn-row");
+    const ok = el("button", "btn primary");
+    ok.type = "submit";
+    ok.textContent = "Save";
+    const cancel = el("button", "btn");
+    cancel.type = "button";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => { editing = null; renderSummoned(); });
+    row.append(ok, cancel);
+    form.append(row);
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const name = n.value.trim();
+      if (!name) { n.focus(); return; }
+      const email = em.value.trim();
+      if (email && !EMAIL_RE.test(email)) { showBanner(`“${email}” doesn't look like an email address.`, "error"); em.focus(); return; }
+      const emailChanged = (p.calEmail || "") !== email;
+      p.name = name.slice(0, 80);
+      p.phone = normalizePhone(ph.value);
+      p.calEmail = email;
+      if (emailChanged) p.cal = null;
+      editing = null;
+      save();
+      renderAll();
+      if (emailChanged && email && hasToken()) refreshCalendars();
+    });
+    li.append(form);
+    setTimeout(() => n.focus(), 0);
+    return li;
+  }
+
+  /** Make sure friends' answers can come straight back by text. */
+  function orgPhoneOk() {
+    if (state.me.phone) return true;
+    if (confirm("Your mobile number isn't filled in (The Gathering → You), so friends will have to pick you as the recipient when they send their answer.\n\nSend anyway?")) return true;
+    setTab("gathering");
+    $("org-phone").focus();
+    return false;
+  }
+  const summonsFrom = () => state.me.name ? `${state.me.name} summons you` : "You're summoned";
+  const planTitle = (p) => p.title || DEFAULT_TITLE;
+
+  function sendPersonalInvite(p) {
+    if (!orgPhoneOk()) return;
+    const link = inviteLink(p);
+    const nudge = p.invitedAt && !answered(p);
+    const body = nudge
+      ? `${p.name}, still need your times for ${planTitle(state.plan)}. Tap the blocks you could play and hit Send: ${link}`
+      : `${p.name}, ${summonsFrom().replace(/^You're/, "you're")} to ${planTitle(state.plan)}! Tap the blocks you could play and hit Send: ${link}`;
+    p.invitedAt = Date.now();
+    save();
+    renderAll();
+    openSms(smsHref(p.phone ? [p.phone] : [], body));
+  }
+
+  function textWaiting() {
+    if (!orgPhoneOk()) return;
+    const waiting = waitingPeople();
+    const phones = [...new Set(waiting.map((p) => p.phone).filter(Boolean))];
+    const body = `${summonsFrom()} to ${planTitle(state.plan)}! Tap the blocks you could play and hit Send: ${inviteLink()}`;
+    const now = Date.now();
+    waiting.forEach((p) => { if (p.phone || !phones.length) p.invitedAt = now; });
+    save();
+    renderAll();
+    openSms(smsHref(phones, body));
   }
 
   function shade(free, total) {
@@ -489,12 +912,24 @@
     return f >= 0.75 ? "s3" : f >= 0.5 ? "s2" : f > 0 ? "s1" : "s0";
   }
 
+  function renderProjections() {
+    const people = counted();
+    const waiting = waitingPeople().filter((p) => p.enabled !== false);
+    const notes = [];
+    if (waiting.length) notes.push(`Waiting on ${waiting.map((p) => p.name).join(", ")}, so these may change.`);
+    if (!picksToBusy(state.plan, state.myPicks).n) notes.push("You haven't marked your own blocks yet (The Gathering).");
+    $("waiting-note").hidden = !notes.length;
+    $("waiting-note").textContent = notes.join(" ");
+    renderGrid(people);
+    renderBest(people);
+  }
+
   function renderGrid(people) {
     const grid = $("grid");
     grid.replaceChildren();
     const { step, tz } = state.plan;
     const [ws, we] = hourRange();
-    const days = visibleDays();
+    const days = visibleDays(state.plan);
     if (!days.length || we <= ws) {
       grid.textContent = "Adjust the plan: there are no hours to show.";
       return;
@@ -510,10 +945,7 @@
     const now = Date.now();
     for (let m = ws; m < we; m += step) {
       const t = el("div", "t");
-      if (m % 60 === 0 || step >= 60) {
-        const h = Math.floor(m / 60) % 24, mm = m % 60;
-        t.textContent = `${((h + 11) % 12) + 1}${mm ? ":" + String(mm).padStart(2, "0") : ""}${h < 12 ? "am" : "pm"}`;
-      }
+      if (m % 60 === 0 || step >= 60) t.textContent = fmtMin(m);
       grid.append(t);
       for (const d of days) {
         const a = zonedToUtc(d, m, tz), b = zonedToUtc(d, Math.min(m + step, we), tz);
@@ -532,22 +964,16 @@
   function renderBest(people) {
     const ol = $("best");
     ol.replaceChildren();
+    const empty = (text) => { const li = el("li", "empty"); li.textContent = text; ol.append(li); };
     if (!people.length) {
-      const li = el("li", "empty");
-      li.textContent = "The mentat needs data. Add people and begin the computation, or load demo data under Settings.";
-      ol.append(li);
+      empty("The mentat needs data. Mark your own blocks in The Gathering and send the summons; answers appear here as they arrive. (Or load demo data under Settings.)");
       return;
     }
     const list = bestTimes(people);
-    if (!list.length) {
-      const li = el("li", "empty");
-      li.textContent = "Even a mentat finds no common hour. Widen the days or the hours.";
-      ol.append(li);
-      return;
-    }
+    if (!list.length) { empty("Even a mentat finds no common hour. Widen the days or the blocks."); return; }
     const tz = state.plan.tz;
     for (const c of list) {
-      const li = document.createElement("li");
+      const li = el("li");
       const when = el("div", "when");
       when.textContent = fmtRange(c.a, c.b, tz);
       const score = el("div", "score");
@@ -556,17 +982,17 @@
         : `${c.free.length} of ${c.total} free · busy: ${c.busy.map((p) => p.label).join(", ")}`;
       if (c.unknown.length) score.textContent += ` · unknown: ${c.unknown.map((p) => p.label).join(", ")}`;
       const actions = el("div", "actions");
+      const msg = slotMessage(c);
+      const phones = groupPhones();
+      const txt = el("a", "btn primary");
+      txt.textContent = phones.length ? `Text group (${phones.length})` : "Text";
+      txt.title = phones.length ? "Open Messages with everyone's number and a draft" : "Open Messages with a draft (add mobile numbers in The Summoned to fill in recipients)";
+      txt.href = smsHref(phones, msg);
       const add = el("a", "btn");
       add.textContent = "Add to Google Calendar";
       add.href = gcalLink(c);
       add.target = "_blank";
       add.rel = "noopener";
-      const msg = slotMessage(c);
-      const phones = groupPhones();
-      const txt = el("a", "btn primary");
-      txt.textContent = phones.length ? `Text group (${phones.length})` : "Text";
-      txt.title = phones.length ? "Open Messages with everyone's number and a draft" : "Open Messages with a draft (add mobile numbers to fill in recipients)";
-      txt.href = smsHref(phones, msg);
       const cp = el("button", "btn ghost");
       cp.textContent = "Copy";
       cp.title = "Copy the message text";
@@ -587,22 +1013,102 @@
 
   function gcalLink(c) {
     const z = (t) => new Date(t).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
-    const guests = state.people.filter((p) => p.enabled && p.kind !== "me" && p.email).map((p) => p.email);
+    const guests = state.people.filter((p) => p.enabled !== false && p.calEmail).map((p) => p.calEmail);
     const q = new URLSearchParams({
-      action: "TEMPLATE", text: state.plan.title || DEFAULT_TITLE, dates: `${z(c.a)}/${z(c.b)}`,
+      action: "TEMPLATE", text: planTitle(state.plan), dates: `${z(c.a)}/${z(c.b)}`,
       details: "Computed by Mentat", ctz: state.plan.tz,
     });
     if (guests.length) q.set("add", guests.join(","));
     return `https://calendar.google.com/calendar/render?${q}`;
   }
 
-  function render() {
-    renderPeople();
-    renderManual();
-    renderShareCal();
-    const people = counted();
-    renderGrid(people);
-    renderBest(people);
+  /* ---------------- Rendering: attendee ---------------- */
+
+  function describePlan(p) {
+    const dows = [...p.daysOfWeek].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+    const days = dows.length === 7 ? "Any day"
+      : dows.length === 2 && dows.includes(0) && dows.includes(6) ? "Weekends"
+        : dows.length === 5 && !dows.includes(0) && !dows.includes(6) ? "Weekdays"
+          : dows.map((d) => DAY_LONG[d]).join(", ");
+    const vis = visibleDays(p);
+    const range = vis.length
+      ? `${fmt(zonedToUtc(vis[0], 720, p.tz), p.tz, { month: "short", day: "numeric" })} – ${fmt(zonedToUtc(vis[vis.length - 1], 720, p.tz), p.tz, { month: "short", day: "numeric" })}`
+      : "";
+    const hrs = p.duration % 60 ? `${p.duration} min` : `${p.duration / 60}-hour`;
+    return `${days}${range ? `, ${range}` : ""} · ${hrs} sessions${p.tz !== browserTz ? ` · times in ${p.tz.replace(/_/g, " ")}` : ""}`;
+  }
+
+  function renderAttend() {
+    const { invite: inv, answer } = att();
+    if (!inv) return;
+    const from = inv.from || "the organizer";
+    $("att-from").textContent = inv.from || "a friend";
+    $("att-title").textContent = planTitle(inv);
+    $("att-when").textContent = describePlan(inv);
+    $("att-name").value = answer.name || "";
+    $("att-email").value = answer.email || "";
+    $("att-send").textContent = inv.from ? `Send to ${inv.from}` : "Send";
+    $("sharecal-summary").textContent = `Or share my calendar with ${from} instead`;
+    $("tell-organizer").textContent = inv.from ? `Text ${inv.from} my Google email` : "Text my Google email";
+    const sent = $("att-sent");
+    sent.hidden = !answer.sentAt;
+    if (answer.sentAt) sent.textContent = `Sent ${ago(answer.sentAt)} ✓ Changed your mind? Tap different blocks and send again; your newest answer replaces the old one.`;
+    if (!$("att-link").value) $("att-link").value = "";
+    attPicker.render();
+    renderShareCal(inv);
+  }
+
+  function sendAnswer() {
+    const { invite: inv, answer } = att();
+    const name = $("att-name").value.trim();
+    if (!name) { showBanner(`Add your name so ${inv.from || "the organizer"} knows who's answering.`, "error"); $("att-name").focus(); return; }
+    answer.name = name;
+    const n = picksToBusy(inv, answer.picks).n;
+    if (!n) { showBanner("Tap at least one block you could play.", "error"); return; }
+    const link = responseLink(inv, answer);
+    $("att-link").value = link;
+    if (preview) { showBanner(`Preview: this would open Messages to ${inv.from || "you"} with ${n} block${n === 1 ? "" : "s"} and the reply link. Nothing was sent.`); return; }
+    answer.sentAt = Date.now();
+    save();
+    renderAttend();
+    if (!inv.fromPhone) $("att-copy-way").open = true;
+    openSms(smsHref(inv.fromPhone ? [inv.fromPhone] : [], `${name} here: I can play ${planTitle(inv)} in ${n} of the blocks. Tap to add my answer to Mentat: ${link}`));
+  }
+
+  /* Share my calendar instead */
+  function renderShareCal(inv) {
+    const ol = $("sharecal-steps");
+    ol.replaceChildren();
+    const who = inv.from || "the organizer";
+    const step = (...parts) => { const li = el("li"); li.append(...parts); ol.append(li); };
+    const link = el("a");
+    link.href = "https://calendar.google.com/calendar/r/settings";
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Google Calendar settings";
+    step("Open ", link, " on a computer. (On a phone, open it in your browser and switch to the desktop site: the Calendar app can't share.)");
+    step("Under “Settings for my calendars”, pick your calendar, then “Share with specific people or groups” → “Add people and groups”.");
+    const target = el("b");
+    target.textContent = inv.fromEmail || `${who}'s Google email`;
+    step("Add ", target, ", set the permission to “See only free/busy (hide details)”, and send.");
+    step(`Fill in your Google email below and tap the button so ${who} can add you.`);
+  }
+
+  function tellOrganizer() {
+    const { invite: inv, answer } = att();
+    const email = $("att-email").value.trim();
+    if (!EMAIL_RE.test(email)) {
+      showBanner("Fill in your Google email first: it's the address you shared your calendar from.", "error");
+      $("att-email").focus();
+      return;
+    }
+    const name = $("att-name").value.trim();
+    answer.email = email;
+    if (name) answer.name = name;
+    if (preview) { showBanner("Preview: this would text your Google email to you. Nothing was sent."); return; }
+    save();
+    const body = `I shared my calendar's free/busy with you for ${planTitle(inv)}. Add me in Mentat (The Summoned → Add a shared calendar, or ✎ on my name) with: ${email}${name ? ` (${name})` : ""}`;
+    openSms(smsHref(inv.fromPhone ? [inv.fromPhone] : [], body));
   }
 
   /* ---------------- Tooltip, banner, misc UI ---------------- */
@@ -611,16 +1117,16 @@
   function showTip(ev, a, b, r) {
     const tip = $("tooltip");
     tip.replaceChildren();
-    const h = document.createElement("b");
+    const h = el("b");
     h.textContent = fmtRange(a, b, state.plan.tz);
     tip.append(h);
     const line = (label, list) => {
       if (!list.length) return;
-      const d = document.createElement("div");
+      const d = el("div");
       d.textContent = `${label}: ${list.map((p) => p.label).join(", ")}`;
       tip.append(d);
     };
-    if (!r.total && !r.unknown.length) tip.append("No availability loaded yet");
+    if (!r.total && !r.unknown.length) tip.append("No answers yet");
     line("Free", r.free);
     line("Busy", r.busy);
     line("Unknown", r.unknown);
@@ -659,27 +1165,26 @@
   /* ---------------- Demo data ---------------- */
 
   function loadDemo() {
-    const { start, end } = planWindow();
+    const plan = state.plan;
+    const { start, end } = planWindow(plan);
     let seed = 7;
     const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const names = ["Jessica", "Thufir", "Gurney", "Stilgar"];
-    state.people = state.people.filter((p) => p.kind !== "demo");
-    for (const name of names) {
-      const busy = [];
-      for (let i = 0; i < state.plan.days; i++) {
-        const d = addDays(state.plan.startDate, i);
-        const n = 1 + Math.floor(rand() * 4);
-        for (let k = 0; k < n; k++) {
-          const m = 10 * 60 + Math.floor(rand() * 24) * 30;
-          const len = (1 + Math.floor(rand() * 4)) * 30;
-          busy.push([zonedToUtc(d, m, state.plan.tz), zonedToUtc(d, m + len, state.plan.tz)]);
-        }
+    state.people = state.people.filter((p) => !p.demo);
+    const names = ["Jessica", "Thufir", "Gurney", "Stilgar", "Chani"];
+    names.forEach((name, i) => {
+      const p = { id: newId("p"), name, phone: `+1555555010${i + 1}`, calEmail: "", enabled: true, invitedAt: Date.now() - (i + 1) * 3600000, resp: null, cal: null, demo: true };
+      if (i < 3) { // three have answered by hand; two are still waiting
+        const picks = [];
+        for (const d of visibleDays(plan)) for (const [a] of manualSlots(plan)) if (rand() < 0.45) picks.push(slotKey(d, a));
+        const { busy } = picksToBusy(plan, picks);
+        p.resp = { busy, cover: [start, end], at: Date.now() - i * 1800000, manual: true, sig: planSig(plan) };
       }
-      state.people.push({ id: `demo:${name}`, kind: "demo", label: name, phone: `+1555555010${names.indexOf(name) + 1}`, enabled: true, status: "ok", busy: mergeIntervals(busy), cover: [start, end] });
-    }
+      state.people.push(p);
+    });
     save();
-    render();
-    showBanner("Four demo attendees have answered the summons with invented calendars. Remove them from The Summoned anytime.");
+    renderAll();
+    setTab("summoned");
+    showBanner("Five demo friends were summoned: three have answered with invented blocks, two are still waiting. Remove them anytime.");
   }
 
   /* ---------------- Wiring ---------------- */
@@ -703,8 +1208,8 @@
     p.title = $("title").value;
     p.startDate = $("start-date").value || p.startDate;
     p.days = clamp(Number($("num-days").value) || 1, 1, 90);
-    p.workStart = $("work-start").value || "09:00";
-    p.workEnd = $("work-end").value || "17:00";
+    p.workStart = $("work-start").value || "12:00";
+    p.workEnd = $("work-end").value || "23:00";
     p.duration = Number($("duration").value);
     p.step = Number($("step").value);
     p.startMode = $("start-mode").value;
@@ -714,27 +1219,61 @@
     renderBlocksUi();
     p.tz = $("timezone").value;
     save();
-    render();
-    // Calendars we query directly can be re-fetched for the new window.
-    if (hasToken() && state.people.some((x) => x.kind === "me" || x.kind === "email")) {
+    renderAll();
+    if (hasToken() && state.people.some((x) => x.calEmail)) {
       clearTimeout(refetchTimer);
-      refetchTimer = setTimeout(refreshAvailability, 600);
+      refetchTimer = setTimeout(() => refreshCalendars(), 600);
     }
-    if (myBusy && hasToken()) { clearTimeout(myBusyTimer); myBusyTimer = setTimeout(() => checkMyCalendar(true), 600); }
+    orgPicker.replan();
+  }
+
+  function saveMe() {
+    state.me = { name: $("org-name").value.trim(), email: $("org-email").value.trim(), phone: normalizePhone($("org-phone").value) };
+    save();
+  }
+
+  /** Open an invite (#p=…). An organizer opening their own invite gets a preview instead. */
+  function openInvite(x) {
+    const inv = planFromPayload(x);
+    if (inv.id && inv.id === state.plan.id) { startPreview(); return; }
+    const sameInvite = state.invite && state.invite.ref === inv.ref && state.invite.w === inv.w;
+    state.invite = inv;
+    state.view = "attend";
+    if (!sameInvite) state.answer = { ...state.answer, picks: [], sentAt: 0, forRef: inv.ref };
+    if (inv.wn && (!sameInvite || !state.answer.name)) state.answer.name = inv.wn;
+    save();
+    attPicker.forget();
+    $("att-link").value = "";
+    hideBanner();
+    showView("attend");
+  }
+
+  function startPreview() {
+    preview = { invite: planFromPayload(planPayload()), answer: { name: "", email: "", picks: [], sentAt: 0 } };
+    attPicker.forget();
+    $("att-link").value = "";
+    hideBanner();
+    showView("attend");
+  }
+  function endPreview() {
+    preview = null;
+    attPicker.forget();
+    hideBanner();
+    showView("organize");
   }
 
   function handleHash() {
     const h = location.hash;
     if (h.startsWith("#p=")) {
-      try {
-        const x = b64d(h.slice(3));
-        applyPlanPayload(x);
-        save();
-        showBanner(`${x.f ? x.f + " summons you" : "You have been summoned"} to share availability${x.t ? ` for “${x.t}”` : ""}. Enter your name below, tap the blocks you're free (checking your Google Calendar first is optional), and send back the link it gives you.`);
-        setTimeout(() => $("respond-section").scrollIntoView({ behavior: "smooth" }), 100);
-      } catch (_) { showBanner("That invite link is damaged.", "error"); }
+      try { openInvite(b64d(h.slice(3))); } catch (_) { showBanner("That invite link is damaged.", "error"); }
     } else if (h.startsWith("#r=")) {
-      addResponse(h);
+      preview = null;
+      state.view = "organize";
+      save();
+      const r = addResponse(h);
+      tab = "summoned";
+      showView("organize");
+      showBanner(r.msg, r.ok ? "" : "error");
     }
     if (h) history.replaceState(null, "", baseUrl());
   }
@@ -742,18 +1281,18 @@
   /* ---------------- Self-update after a deploy (cache busting) ---------------- */
 
   const BUILD = document.querySelector('meta[name="mentat-version"]')?.content || "dev";
-  const initialHash = location.hash; // so an invite/response link survives an update reload
+  const initialHash = location.hash; // so an invite/reply link survives an update reload
   const loadedAt = Date.now();
 
   function renderBuild() {
-    const el = $("build");
-    if (BUILD === "dev") { el.textContent = "Build: local copy"; return; }
-    const a = document.createElement("a");
+    const b = $("build");
+    if (BUILD === "dev") { b.textContent = "Build: local copy"; return; }
+    const a = el("a");
     a.href = `https://github.com/aswartzell/mentat/commit/${encodeURIComponent(BUILD)}`;
     a.target = "_blank";
     a.rel = "noopener";
     a.textContent = BUILD;
-    el.append("Build ", a);
+    b.append("Build ", a);
   }
 
   async function checkForUpdate() {
@@ -765,7 +1304,7 @@
       if (!version || version === BUILD) return;
       if (sessionStorage.getItem("mentat:updatedTo") === version) {
         // Already tried once and still got the old page: don't loop, just offer it,
-        // without covering a message that's already showing (like invite instructions).
+        // without covering a message that's already showing.
         if ($("banner").hidden) showBanner("A newer version of Mentat is out. Close and reopen this page to get it.");
         return;
       }
@@ -780,18 +1319,15 @@
   function init() {
     if (location.search) history.replaceState(null, "", baseUrl() + location.hash);
     initTimezones();
-    handleHash();
-    renderPlanInputs();
     renderAuth();
-    render();
+    renderBuild();
+    tab = stageTab();
 
+    // Organizer: plan
     for (const id of ["title", "start-date", "num-days", "work-start", "work-end", "duration", "step", "timezone", "start-mode", "blocks"]) {
       $(id).addEventListener("change", onPlanChange);
     }
     $("title").addEventListener("input", () => { state.plan.title = $("title").value; save(); });
-    for (const id of ["my-name", "my-email", "my-phone"]) $(id).addEventListener("input", saveMe);
-    $("my-phone").addEventListener("change", () => { $("my-phone").value = normalizePhone($("my-phone").value); saveMe(); });
-    $("phone-from-google").addEventListener("click", fillPhoneFromGoogle);
     for (const b of $("dow").querySelectorAll("button")) {
       b.addEventListener("click", () => {
         const d = Number(b.dataset.d);
@@ -802,36 +1338,58 @@
         onPlanChange();
       });
     }
-    $("text-invite").addEventListener("click", () => {
-      const link = `${baseUrl()}#p=${b64e(planPayload())}`;
-      const who = state.me.name ? `${state.me.name} summons you` : "You're summoned";
-      location.href = smsHref([], `${who} to ${state.plan.title || DEFAULT_TITLE}! Tap to share when you're free (it only reads busy times from your Google Calendar): ${link}`);
-    });
+    // Organizer: you
+    for (const id of ["org-name", "org-email", "org-phone"]) $(id).addEventListener("input", saveMe);
+    $("org-phone").addEventListener("change", () => { $("org-phone").value = normalizePhone($("org-phone").value); saveMe(); });
+    $("phone-from-google").addEventListener("click", fillPhoneFromGoogle);
+    $("org-cal-check").addEventListener("click", () => orgPicker.check());
+    $("to-summoned").addEventListener("click", () => setTab("summoned"));
 
-    $("signin-btn").addEventListener("click", () => refreshAvailability());
-    $("signout-btn").addEventListener("click", signOut);
-    $("refresh-btn").addEventListener("click", refreshAvailability);
-    $("add-email-form").addEventListener("submit", (e) => {
+    // Organizer: tabs
+    for (const b of $("tabs").querySelectorAll("button")) b.addEventListener("click", () => setTab(b.dataset.tab));
+
+    // Organizer: the summoned
+    $("add-person-form").addEventListener("submit", (e) => {
       e.preventDefault();
-      addEmail($("email-input").value);
-      $("email-input").value = "";
+      if (addPerson($("person-name").value, $("person-phone").value)) {
+        $("person-name").value = "";
+        $("person-phone").value = "";
+        renderAll();
+        $("person-name").focus();
+      }
+    });
+    $("text-waiting").addEventListener("click", () => {
+      if (state.people.length && !waitingPeople().length) { setTab("projections"); return; }
+      textWaiting();
+    });
+    $("copy-invite").addEventListener("click", async () => {
+      await copy(inviteLink());
+      showBanner(state.me.name
+        ? "Invite link copied. Anyone who opens it can answer; their answer matches up by name."
+        : "Invite link copied. Tip: fill in your name under The Gathering → You so friends know who it's from.");
     });
     $("add-link-form").addEventListener("submit", (e) => {
       e.preventDefault();
-      if (addResponse($("link-input").value.trim())) $("link-input").value = "";
+      const r = addResponse($("link-input").value.trim());
+      showBanner(r.msg, r.ok ? "" : "error");
+      if (r.ok) { $("link-input").value = ""; renderAll(); }
     });
-    $("copy-invite").addEventListener("click", async () => {
-      const link = `${baseUrl()}#p=${b64e(planPayload())}`;
-      await copy(link);
-      showBanner(state.me.name
-        ? "Invite link copied. Send this message cylinder to anyone whose calendar you can't see directly."
-        : "Invite link copied. Tip: fill in “Your name” under Share my availability so invitees know who it's from.");
+    $("add-email-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      addCalendarEmail($("email-input").value);
+      $("email-input").value = "";
     });
-    $("cal-check").addEventListener("click", checkMyCalendar);
-    $("manual-btn").addEventListener("click", createManualLink);
-    $("tell-organizer").addEventListener("click", tellOrganizer);
-    for (const id of ["my-name", "my-email"]) $(id).addEventListener("input", renderShareCal);
-    $("copy-share").addEventListener("click", () => copy($("share-link").value));
+    $("refresh-btn").addEventListener("click", () => refreshCalendars(true));
+    $("preview-btn").addEventListener("click", startPreview);
+    $("to-projections").addEventListener("click", () => setTab("projections"));
+
+    // Auth
+    $("signin-btn").addEventListener("click", async () => {
+      try { await ensureToken(); await profileReady; renderAll(); refreshCalendars(); } catch (e) { if (!quietErr(e)) showBanner(e.message, "error"); }
+    });
+    $("signout-btn").addEventListener("click", signOut);
+
+    // Settings
     $("save-client-id").addEventListener("click", () => {
       const v = $("client-id").value.trim();
       if (v) localStorage.setItem(CLIENT_ID_KEY, v); else localStorage.removeItem(CLIENT_ID_KEY);
@@ -839,175 +1397,49 @@
     });
     $("load-demo").addEventListener("click", loadDemo);
     $("clear-all").addEventListener("click", () => {
-      if (!confirm("Remove all people and reset the plan?")) return;
-      localStorage.removeItem(STORE_KEY);
-      state = { plan: defaultPlan(), people: [], me: {} };
-      renderPlanInputs();
-      render();
+      if (!confirm("Remove everyone, their answers and your picks, and start a new plan?")) return;
+      const keepMe = state.me;
+      state = { ...freshState(), me: keepMe };
+      save();
+      orgPicker.forget();
+      tab = "gathering";
       hideBanner();
+      showView("organize");
     });
-    window.addEventListener("hashchange", () => { handleHash(); renderPlanInputs(); render(); });
-    renderBuild();
-    // Open the organizer's guide on a first visit, but not for friends arriving from an invite.
-    const guide = $("guide");
-    guide.open = !localStorage.getItem("mentat:guideSeen") && !state.plan.from;
-    guide.addEventListener("toggle", () => { if (!guide.open) localStorage.setItem("mentat:guideSeen", "1"); });
+
+    // Attendee
+    $("att-name").addEventListener("input", () => { att().answer.name = $("att-name").value.trim(); if (!preview) save(); });
+    $("att-email").addEventListener("input", () => { att().answer.email = $("att-email").value.trim(); if (!preview) save(); });
+    $("att-cal-check").addEventListener("click", () => attPicker.check());
+    $("att-send").addEventListener("click", sendAnswer);
+    $("att-copy").addEventListener("click", async () => {
+      if (!$("att-link").value) {
+        const { invite: inv, answer } = att();
+        answer.name = $("att-name").value.trim();
+        if (!answer.name || !picksToBusy(inv, answer.picks).n) { showBanner("Add your name and tap at least one block first.", "error"); return; }
+        $("att-link").value = responseLink(inv, answer);
+      }
+      await copy($("att-link").value);
+      $("att-copy").textContent = "Copied";
+    });
+    $("tell-organizer").addEventListener("click", tellOrganizer);
+    $("exit-preview").addEventListener("click", endPreview);
+    $("organize-own").addEventListener("click", () => {
+      if (preview) { endPreview(); return; }
+      state.view = "organize";
+      state.invite = null;
+      save();
+      hideBanner();
+      tab = stageTab();
+      showView("organize");
+    });
+
+    window.addEventListener("hashchange", handleHash);
+    showView(currentView());
+    handleHash();
     checkForUpdate();
     // Phones keep tabs alive for days: check again whenever the page comes back into view.
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForUpdate(); });
-  }
-
-  /* ---------------- Mark my free blocks by hand ---------------- */
-
-  /** The windows people tap: the plan's blocks, or hourly slots for "any time in a range". */
-  function manualSlots() {
-    const p = state.plan;
-    if (p.startMode !== "any") return p.blocks.map((m) => [m, m + p.duration]);
-    const out = [];
-    for (let m = hhmmToMin(p.workStart); m + 60 <= hhmmToMin(p.workEnd); m += 60) out.push([m, m + 60]);
-    return out;
-  }
-  const slotKey = (d, m) => `${d}|${m}`;
-
-  function renderManual() {
-    const box = $("manual-days");
-    box.replaceChildren();
-    const sel = new Set(state.manualFree || []);
-    const tz = state.plan.tz, blocks = state.plan.startMode !== "any", now = Date.now();
-    let clashes = 0;
-    for (const d of visibleDays()) {
-      const slots = manualSlots().filter(([a]) => zonedToUtc(d, a, tz) > now);
-      if (!slots.length) continue;
-      const row = el("div", "manual-day");
-      const label = el("div", "manual-label");
-      label.textContent = fmt(zonedToUtc(d, 720, tz), tz, { weekday: "long", month: "short", day: "numeric" });
-      const chips = el("div", "chips");
-      for (const [a, b] of slots) {
-        const key = slotKey(d, a);
-        const chip = el("button", "chip" + (sel.has(key) ? " on" : ""));
-        chip.type = "button";
-        chip.textContent = blocks ? `${fmtMin(a)}–${fmtMin(b)}` : fmtMin(a);
-        if (clashesWithMyCalendar(zonedToUtc(d, a, tz), zonedToUtc(d, b, tz))) {
-          chip.disabled = true;
-          chip.classList.add("conflict");
-          chip.title = "Clashes with your Google Calendar";
-          chip.setAttribute("aria-label", `${chip.textContent}, clashes with your calendar`);
-          clashes++;
-          chips.append(chip);
-          continue;
-        }
-        chip.setAttribute("aria-pressed", String(sel.has(key)));
-        chip.addEventListener("click", () => {
-          const set = new Set(state.manualFree || []);
-          if (set.has(key)) set.delete(key); else set.add(key);
-          state.manualFree = [...set];
-          save();
-          chip.classList.toggle("on", set.has(key));
-          chip.setAttribute("aria-pressed", String(set.has(key)));
-        });
-        chips.append(chip);
-      }
-      row.append(label, chips);
-      box.append(row);
-    }
-    if (!box.children.length) {
-      const p = el("p", "hint");
-      p.textContent = "No upcoming days in this plan.";
-      box.append(p);
-    }
-    if (myBusy) {
-      $("cal-check").textContent = "Re-check calendar";
-      $("cal-status").textContent = clashes
-        ? `${clashes} block${clashes === 1 ? "" : "s"} clash with your Google Calendar and ${clashes === 1 ? "is" : "are"} grayed out.`
-        : "Checked: nothing in your Google Calendar clashes with these blocks.";
-    }
-  }
-
-  /* Optional add-on: read your own free/busy to gray out clashing blocks. Kept in memory only. */
-  let myBusy = null, myBusyTimer = null;
-  function clashesWithMyCalendar(a, b) {
-    if (!myBusy || a < myBusy.cover[0] || b > myBusy.cover[1]) return false;
-    return myBusy.busy.some(([x, y]) => x < b && y > a);
-  }
-  async function checkMyCalendar(quiet) {
-    const btn = $("cal-check");
-    btn.disabled = true;
-    if (!quiet) $("cal-status").textContent = "Checking your calendar…";
-    try {
-      await ensureToken();
-      await profileReady; // sign-in fills in your name and email if blank
-      const { start, end } = planWindow();
-      const cals = await freeBusy(["primary"], start, end);
-      const c = cals.primary;
-      if (!c || (c.errors && c.errors.length)) throw new Error("Google didn't return your calendar's free/busy. Try again, or just tap your blocks.");
-      myBusy = { cover: [start, end], busy: mergeIntervals(c.busy.map((x) => [Date.parse(x.start), Date.parse(x.end)])) };
-      // Drop any picks that turn out to clash.
-      const tz = state.plan.tz;
-      state.manualFree = (state.manualFree || []).filter((k) => {
-        const [d, m] = k.split("|");
-        const slot = manualSlots().find(([a]) => a === Number(m));
-        return !slot || !clashesWithMyCalendar(zonedToUtc(d, slot[0], tz), zonedToUtc(d, slot[1], tz));
-      });
-      save();
-      renderManual();
-    } catch (e) {
-      if (!myBusy) $("cal-status").textContent = "Optional: grays out blocks that clash with your calendar.";
-      if (!quiet && e.message !== "no-client-id" && e.message !== "gis-not-loaded") showBanner(e.message, "error");
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  async function createManualLink() {
-    const name = $("my-name").value.trim();
-    if (!name) { showBanner("Add your name so the organizer knows whose availability this is.", "error"); $("my-name").focus(); return; }
-    const { start, end } = planWindow();
-    const tz = state.plan.tz;
-    const valid = new Map();
-    for (const d of visibleDays()) for (const [a, b] of manualSlots()) valid.set(slotKey(d, a), [zonedToUtc(d, a, tz), zonedToUtc(d, b, tz)]);
-    const free = mergeIntervals((state.manualFree || []).filter((k) => valid.has(k)).map((k) => valid.get(k))
-      .map(([a, b]) => [Math.max(start, a), Math.min(end, b)]));
-    if (!free.length) { showBanner("Tap at least one block when you're free.", "error"); return; }
-    // Everything you didn't mark counts as busy.
-    const busy = [];
-    let cur = start;
-    for (const [a, b] of free) { if (a > cur) busy.push([cur, a]); cur = Math.max(cur, b); }
-    if (cur < end) busy.push([cur, end]);
-    const n = (state.manualFree || []).filter((k) => valid.has(k)).length;
-    await finishResponse(name, busy, start, end, { h: 1 }, `${n} free block${n === 1 ? "" : "s"} marked by hand`);
-  }
-
-  /* ---------------- Share my calendar instead ---------------- */
-
-  function renderShareCal() {
-    const ol = $("sharecal-steps");
-    ol.replaceChildren();
-    const who = state.plan.from || "the organizer";
-    const step = (...parts) => { const li = document.createElement("li"); li.append(...parts); ol.append(li); };
-    const link = el("a");
-    link.href = "https://calendar.google.com/calendar/r/settings";
-    link.target = "_blank";
-    link.rel = "noopener";
-    link.textContent = "Google Calendar settings";
-    step("Open ", link, " on a computer. (On a phone, open it in your browser and switch to the desktop site: the Calendar app can't share.)");
-    step("Under “Settings for my calendars”, pick your calendar, then “Share with specific people or groups” → “Add people and groups”.");
-    const target = el("b");
-    target.textContent = state.plan.fromEmail || `${who}'s Google email`;
-    step("Add ", target, ", set the permission to “See only free/busy (hide details)”, and send.");
-    step(`Fill in “Your Google email” above, then tap below so ${who} can add you.`);
-    $("tell-organizer").textContent = state.plan.from ? `Text ${state.plan.from} my Google email` : "Text my Google email";
-  }
-
-  function tellOrganizer() {
-    const email = $("my-email").value.trim();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      showBanner("Fill in “Your Google email” first: it's the address you shared your calendar from.", "error");
-      $("my-email").focus();
-      return;
-    }
-    const name = $("my-name").value.trim();
-    const body = `I shared my calendar's free/busy with you for ${state.plan.title || DEFAULT_TITLE}. Add me in Mentat with: ${email}${name ? ` (${name})` : ""}`;
-    location.href = smsHref(state.plan.fromPhone ? [state.plan.fromPhone] : [], body);
   }
 
   /* ---------------- Phones & texting ---------------- */
@@ -1016,17 +1448,13 @@
     const t = String(v || "").trim().replace(/[^\d+]/g, "");
     return t.replace(/(?!^)\+/g, "").slice(0, 20);
   }
-  function saveMe() {
-    state.me = { name: $("my-name").value.trim(), email: $("my-email").value.trim(), phone: normalizePhone($("my-phone").value) };
-    save();
-  }
   function groupPhones() {
-    return [...new Set(state.people.filter((p) => p.enabled !== false && p.kind !== "me" && p.phone).map((p) => p.phone))];
+    return [...new Set(state.people.filter((p) => p.enabled !== false && p.phone).map((p) => p.phone))];
   }
   function slotMessage(c) {
     const range = fmtRange(c.a, c.b, state.plan.tz);
-    const who = c.free.length === c.total ? "Everyone's calendar is clear." : `Free: ${c.free.map((p) => p.label).join(", ")}.`;
-    return `The mentat has computed: ${state.plan.title || DEFAULT_TITLE}, ${range}. ${who} Who's in?`;
+    const who = c.free.length === c.total ? "Everyone's free." : `Free: ${c.free.map((p) => p.label.replace(/ \(you\)$/, "")).join(", ")}.`;
+    return `The mentat has computed: ${planTitle(state.plan)}, ${range}. ${who} Who's in?`;
   }
   /** sms: link that opens Messages with recipients and a draft. Apple and Android differ. */
   function smsHref(numbers, body) {
@@ -1035,6 +1463,11 @@
     if (!numbers.length) return `sms:${apple ? "&" : "?"}body=${b}`;
     if (apple) return numbers.length > 1 ? `sms://open?addresses=${numbers.join(",")}&body=${b}` : `sms:${numbers[0]}&body=${b}`;
     return `sms:${numbers.join(",")}?body=${b}`;
+  }
+  /** Open Messages. (Tests can watch these through window.__mentatSms.) */
+  function openSms(href) {
+    if (typeof window.__mentatSms === "function") window.__mentatSms(href);
+    else location.href = href;
   }
   async function fetchGooglePhone() {
     const res = await fetch("https://people.googleapis.com/v1/people/me?personFields=phoneNumbers", {
@@ -1050,7 +1483,7 @@
     return best ? normalizePhone(best.canonicalForm || best.value) : "";
   }
 
-  /** After sign-in: fill blank name/email (and phone, if that's already allowed). Never overwrites. */
+  /** After sign-in: fill blank name/email (and the organizer's phone, if allowed). Never overwrites. */
   let profileReady = Promise.resolve();
   async function fillFromGoogleProfile() {
     try {
@@ -1059,17 +1492,20 @@
       });
       if (!res.ok) return;
       const u = await res.json();
-      let changed = false;
-      if (!$("my-name").value.trim() && (u.given_name || u.name)) { $("my-name").value = u.given_name || u.name; changed = true; }
-      if (!$("my-email").value.trim() && u.email) { $("my-email").value = u.email; changed = true; }
-      if (!$("my-phone").value.trim() && tokenHas([PHONE_SCOPE])) {
-        try { const phone = await fetchGooglePhone(); if (phone) { $("my-phone").value = phone; changed = true; } } catch (_) { /* button still works */ }
+      const first = u.given_name || u.name || "";
+      if (currentView() === "attend") {
+        const a = att().answer;
+        if (!$("att-name").value.trim() && first) { $("att-name").value = first; a.name = first; }
+        if (!$("att-email").value.trim() && u.email) { $("att-email").value = u.email; a.email = u.email; }
+        if (!preview) save();
+        return;
       }
-      if (!changed) return;
+      if (!$("org-name").value.trim() && first) $("org-name").value = first;
+      if (!$("org-email").value.trim() && u.email) $("org-email").value = u.email;
+      if (!$("org-phone").value.trim() && tokenHas([PHONE_SCOPE])) {
+        try { const phone = await fetchGooglePhone(); if (phone) $("org-phone").value = phone; } catch (_) { /* button still works */ }
+      }
       saveMe();
-      const me = state.people.find((p) => p.kind === "me");
-      if (me && state.me.name) { me.label = `${state.me.name} (you)`; save(); }
-      render();
     } catch (_) { /* profile is a convenience: ignore failures */ }
   }
 
@@ -1078,19 +1514,16 @@
       await ensureToken([PHONE_SCOPE]);
       const phone = await fetchGooglePhone();
       if (!phone) { showBanner("There's no phone number on your Google profile. Type it in instead.", "error"); return; }
-      $("my-phone").value = phone;
+      $("org-phone").value = phone;
       saveMe();
       showBanner("Filled in your number from your Google profile.");
     } catch (e) {
-      if (e.message !== "no-client-id" && e.message !== "gis-not-loaded") showBanner(e.message, "error");
+      if (!quietErr(e)) showBanner(e.message, "error");
     }
   }
+
   /* ---------------- Start times: fixed blocks or any time in a range ---------------- */
 
-  function fmtMin(m) {
-    const h = Math.floor(m / 60) % 24, mm = m % 60;
-    return `${((h + 11) % 12) + 1}${mm ? ":" + String(mm).padStart(2, "0") : ""}${h < 12 ? "am" : "pm"}`;
-  }
   /** "8am, 10, 14:30, 2pm" -> sorted minutes after midnight. Bare 1-7 are read as pm. */
   function parseBlocks(text) {
     const out = new Set();
@@ -1105,21 +1538,6 @@
       if (h < 24 && min < 60) out.add(h * 60 + min);
     }
     return [...out].sort((a, b) => a - b);
-  }
-  function candidateStarts() {
-    const { startMode, blocks, step, duration, workStart, workEnd } = state.plan;
-    if (startMode !== "any") return blocks;
-    const out = [];
-    for (let m = hhmmToMin(workStart); m + duration <= hhmmToMin(workEnd); m += step) out.push(m);
-    return out;
-  }
-  /** Rows the grid shows: the block span, or the chosen range. */
-  function hourRange() {
-    const p = state.plan;
-    if (p.startMode !== "any" && p.blocks.length) {
-      return [Math.min(...p.blocks), Math.max(...p.blocks) + p.duration];
-    }
-    return [hhmmToMin(p.workStart), hhmmToMin(p.workEnd)];
   }
   function renderBlocksUi() {
     const p = state.plan;

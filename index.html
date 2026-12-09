@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Mentat — compute the hour of gathering</title>
   <!-- The deploy stamps this and the asset URLs below with the commit ID (cache busting). -->
   <meta name="mentat-version" content="dev" />
@@ -23,7 +23,7 @@
         <p class="tagline">A human computer weighs every calendar and names the hour when all may gather.</p>
       </div>
     </div>
-    <div class="auth">
+    <div id="auth" class="auth">
       <span id="auth-status" class="muted">Not signed in</span>
       <button id="signin-btn" class="btn primary">Sign in with Google</button>
       <button id="signout-btn" class="btn ghost" hidden>Sign out</button>
@@ -34,23 +34,19 @@
     </svg>
   </header>
 
+  <!-- ================= Organizer view ================= -->
+  <nav id="tabs" class="tabs" role="tablist" aria-label="Organizer steps">
+    <button role="tab" data-tab="gathering"><span class="tab-n">1</span> The Gathering</button>
+    <button role="tab" data-tab="summoned"><span class="tab-n">2</span> The Summoned <span id="badge-summoned" class="badge"></span></button>
+    <button role="tab" data-tab="projections"><span class="tab-n">3</span> Projections <span id="badge-projections" class="badge"></span></button>
+  </nav>
+
   <div id="banner" class="banner" hidden></div>
 
-  <main class="layout">
-    <aside class="panel">
-      <details id="guide" class="settings guide">
-        <summary>Organizer's guide</summary>
-        <ol class="steps">
-          <li><b>Introduce yourself.</b> Fill in your name, Google email and mobile number under <i>Answer a Summons</i>. Invite links carry them, so friends know who's asking and whose calendar to share with.</li>
-          <li><b>Set the gathering.</b> Pick the start date, how far ahead to look, the days (Sat and Sun by default), how long you'll play, and the start-time blocks.</li>
-          <li><b>Add your own calendar.</b> Sign in with Google and tap <i>Begin the computation</i>.</li>
-          <li><b>Summon the group.</b> Tap <i>Text invite</i> (or <i>Copy invite link</i>) and send it. Each friend taps the blocks they're free (optionally checking their Google Calendar, which grays out clashes) and texts you back a link. Or they can share their calendar with you instead.</li>
-          <li><b>Gather the replies.</b> Paste each response link under <i>The Summoned</i> and tap <i>Add</i>. For friends who shared their calendar, add their Google email instead. Then tap <i>Begin the computation</i> to refresh.</li>
-          <li><b>Name the hour.</b> <i>Mentat Projections</i> lists the best blocks: blue means everyone's free. Tap <i>Text group</i> to propose one, then <i>Add to Google Calendar</i> to lock it in.</li>
-        </ol>
-        <p class="hint"><b>Tips:</b> Untick someone to see times without them. Use ☎ to add or fix a mobile number. “Not shared with you yet” means that friend hasn't finished sharing, or shared from a different email. Google sign-in only works for people on your app's test-user list, unless you've published the app; the other two ways work for everyone.</p>
-      </details>
-      <section>
+  <main id="organize" class="org">
+    <!-- 1 · The Gathering -->
+    <div id="tab-gathering" class="tabpanel two-col" role="tabpanel">
+      <section class="card">
         <h2>The Gathering<small>What, when, and for how long</small></h2>
         <label>Title
           <input id="title" type="text" placeholder="Dune game time" />
@@ -63,8 +59,14 @@
             <input id="num-days" type="number" min="1" max="90" value="28" />
           </label>
         </div>
+        <div class="field">
+          <span class="field-label">Days of the week</span>
+          <div id="dow" class="dow" role="group" aria-label="Days of the week">
+            <button type="button" data-d="1">Mon</button><button type="button" data-d="2">Tue</button><button type="button" data-d="3">Wed</button><button type="button" data-d="4">Thu</button><button type="button" data-d="5">Fri</button><button type="button" data-d="6">Sat</button><button type="button" data-d="0">Sun</button>
+          </div>
+        </div>
         <div class="row">
-          <label>Duration
+          <label>How long you'll play
             <select id="duration">
               <option value="15">15 min</option>
               <option value="30">30 min</option>
@@ -78,20 +80,13 @@
               <option value="360">6 hours</option>
             </select>
           </label>
-          <label>Grid step
-            <select id="step">
-              <option value="15">15 min</option>
-              <option value="30" selected>30 min</option>
-              <option value="60">60 min</option>
+          <label>Start times
+            <select id="start-mode">
+              <option value="blocks">Fixed blocks</option>
+              <option value="any">Any time in a range</option>
             </select>
           </label>
         </div>
-        <label>Start times
-          <select id="start-mode">
-            <option value="blocks">Fixed blocks</option>
-            <option value="any">Any time in a range</option>
-          </select>
-        </label>
         <div id="blocks-row">
           <label>Block start times
             <input id="blocks" type="text" placeholder="8am, 10am, 12pm, 2pm, 4pm, 6pm" />
@@ -106,101 +101,163 @@
             <input id="work-end" type="time" value="23:00" step="1800" />
           </label>
         </div>
-        <label>Time zone
-          <select id="timezone"></select>
-        </label>
-        <div class="field">
-          <span class="field-label">Days of the week</span>
-          <div id="dow" class="dow" role="group" aria-label="Days of the week">
-            <button type="button" data-d="1">Mon</button><button type="button" data-d="2">Tue</button><button type="button" data-d="3">Wed</button><button type="button" data-d="4">Thu</button><button type="button" data-d="5">Fri</button><button type="button" data-d="6">Sat</button><button type="button" data-d="0">Sun</button>
+        <details class="more">
+          <summary>More options</summary>
+          <div class="row">
+            <label>Time zone
+              <select id="timezone"></select>
+            </label>
+            <label>Heatmap step
+              <select id="step">
+                <option value="15">15 min</option>
+                <option value="30" selected>30 min</option>
+                <option value="60">60 min</option>
+              </select>
+            </label>
           </div>
-        </div>
-        <div class="btn-row">
-          <button id="copy-invite" class="btn">Copy invite link</button>
-          <button id="text-invite" class="btn">Text invite</button>
-        </div>
-        <p class="hint">An invite link is a message cylinder: send it to people whose calendars you can't see. Fill in your name, email and number under Answer a Summons first: the invite carries them, so people can reply to you or share their calendar with you.</p>
+        </details>
+        <p id="plan-warning" class="warn" hidden></p>
       </section>
 
-      <section>
-        <h2>The Summoned<small>Everyone who must attend</small></h2>
-        <form id="add-email-form" class="inline-form">
-          <input id="email-input" type="text" placeholder="name@example.com" autocomplete="off" />
-          <button class="btn" type="submit">Add</button>
-        </form>
-        <p class="hint">Works for anyone whose free/busy you can see (e.g. coworkers in your Google Workspace, or calendars shared with you).</p>
-        <form id="add-link-form" class="inline-form">
-          <input id="link-input" type="text" placeholder="Paste a response link" autocomplete="off" />
-          <button class="btn" type="submit">Add</button>
-        </form>
-        <ul id="people" class="people"></ul>
-        <button id="refresh-btn" class="btn primary block">Begin the computation</button>
-      </section>
+      <div class="stack">
+        <section class="card">
+          <h2>You<small>Who's sending the summons</small></h2>
+          <label>Your name
+            <input id="org-name" type="text" placeholder="Andrew" autocomplete="given-name" />
+          </label>
+          <label>Your mobile number
+            <span class="inline-form tight">
+              <input id="org-phone" type="tel" placeholder="+1 555 555 0100" autocomplete="tel" />
+              <button id="phone-from-google" type="button" class="btn ghost" title="Use the phone number on your Google profile">From Google</button>
+            </span>
+          </label>
+          <label>Your Google email <span class="muted">(for friends who share their calendar)</span>
+            <input id="org-email" type="email" placeholder="andrew@example.com" autocomplete="email" />
+          </label>
+          <p class="hint">Invites include these, so friends' answers come straight back to you.</p>
+        </section>
 
-      <section id="respond-section">
-        <h2>Answer a Summons<small>Tap the blocks you're free</small></h2>
-        <label>Your name
-          <input id="my-name" type="text" placeholder="Duncan" />
-        </label>
-        <label>Your Google email <span class="muted">(optional, used for invites)</span>
-          <input id="my-email" type="email" placeholder="duncan@example.com" />
-        </label>
-        <label>Your mobile number <span class="muted">(for group texts)</span>
-          <span class="inline-form tight">
-            <input id="my-phone" type="tel" placeholder="+1 555 555 0100" autocomplete="tel" />
-            <button id="phone-from-google" type="button" class="btn ghost" title="Use the phone number on your Google profile">From Google</button>
-          </span>
-        </label>
-        <details id="manual-way" class="way" open>
-          <summary>Mark my free blocks</summary>
-          <p class="hint">Tap every block you could play, then create your link. No sign-in needed.</p>
+        <section class="card">
+          <h2>Your availability<small>Tap the blocks you could play</small></h2>
           <div class="cal-connect">
-            <button id="cal-check" type="button" class="btn">Check my Google Calendar</button>
-            <span id="cal-status" class="hint">Optional: grays out blocks that clash with your calendar. Mentat sees only when you're busy, never event details.</span>
+            <button id="org-cal-check" type="button" class="btn">Check my Google Calendar</button>
+            <span id="org-cal-status" class="hint">Optional: grays out blocks that clash with your calendar.</span>
           </div>
-          <div id="manual-days" class="manual-days"></div>
-          <button id="manual-btn" class="btn primary block">Create my response link</button>
+          <div id="org-days" class="manual-days"></div>
+        </section>
+
+        <button id="to-summoned" class="btn primary block">Next: summon the group →</button>
+
+        <details class="settings">
+          <summary>Settings</summary>
+          <label>Google OAuth Client ID
+            <input id="client-id" type="text" placeholder="xxxx.apps.googleusercontent.com" />
+          </label>
+          <p class="hint">Normally set at deploy time via <code>config.js</code>. Setting it here overrides it in this browser only.</p>
+          <button id="save-client-id" class="btn">Save</button>
+          <button id="load-demo" class="btn ghost">Load demo data</button>
+          <button id="clear-all" class="btn ghost danger">Clear everything</button>
         </details>
-        <details id="sharecal-way" class="way">
-          <summary>Or share my calendar with the organizer instead</summary>
-          <p class="hint">No sign-in here: let the organizer see your free/busy in Google Calendar.</p>
-          <ol id="sharecal-steps" class="steps"></ol>
-          <button id="tell-organizer" class="btn primary block">Text my Google email</button>
-        </details>
-        <div id="share-output" class="share-output" hidden>
-          <input id="share-link" type="text" readonly />
-          <button id="copy-share" class="btn">Copy</button>
+      </div>
+    </div>
+
+    <!-- 2 · The Summoned -->
+    <div id="tab-summoned" class="tabpanel narrow" role="tabpanel" hidden>
+      <section class="card">
+        <h2>The Summoned<small id="answered-count">Everyone you're expecting</small></h2>
+        <div class="progress" aria-hidden="true"><i id="progress-bar"></i></div>
+        <div class="btn-row">
+          <button id="text-waiting" class="btn primary">Text the summons</button>
+          <button id="copy-invite" class="btn">Copy invite link</button>
         </div>
-        <p class="hint">Only busy blocks within the plan's dates are shared: no titles, locations or details. Your name, email and number go only to the person you send the link to. Secrecy is preserved.</p>
+        <ul id="people" class="people"></ul>
+        <form id="add-person-form" class="add-person">
+          <input id="person-name" type="text" placeholder="Name" autocomplete="off" aria-label="Name" />
+          <input id="person-phone" type="tel" placeholder="Mobile" autocomplete="off" aria-label="Mobile number" />
+          <button class="btn" type="submit">Add</button>
+        </form>
+        <p class="hint">Add everyone you're expecting, with their mobile from your contacts. <b>Invite</b> texts someone a personal link; when their answer arrives, tap it in Messages and it lands on their row.</p>
+        <details class="way">
+          <summary>Add a reply link or a shared calendar</summary>
+          <form id="add-link-form" class="inline-form">
+            <input id="link-input" type="text" placeholder="Paste a reply link" autocomplete="off" aria-label="Reply link" />
+            <button class="btn" type="submit">Add</button>
+          </form>
+          <p class="hint">Tapping a reply link in Messages adds it for you, so pasting is only a fallback.</p>
+          <form id="add-email-form" class="inline-form">
+            <input id="email-input" type="text" placeholder="Their Google email" autocomplete="off" aria-label="Shared calendar email" />
+            <button class="btn" type="submit">Add</button>
+          </form>
+          <p class="hint">For friends who shared their calendar's free/busy with you. To attach it to someone already listed, use ✎ on their row.</p>
+          <button id="refresh-btn" class="btn block" hidden>Refresh shared calendars</button>
+        </details>
+        <p class="preview-line"><button id="preview-btn" type="button" class="linklike">Preview what friends see</button></p>
       </section>
+      <button id="to-projections" class="btn primary block">See the projections →</button>
+    </div>
 
-      <details class="settings">
-        <summary>Settings</summary>
-        <label>Google OAuth Client ID
-          <input id="client-id" type="text" placeholder="xxxx.apps.googleusercontent.com" />
-        </label>
-        <p class="hint">Normally set at deploy time via <code>config.js</code>. Setting it here overrides it in this browser only.</p>
-        <button id="save-client-id" class="btn">Save</button>
-        <button id="load-demo" class="btn ghost">Load demo data</button>
-        <button id="clear-all" class="btn ghost danger">Clear everything</button>
-      </details>
-    </aside>
-
-    <section class="results">
-      <div class="results-head">
-        <h2>Mentat Projections<small>The best hours to gather</small></h2>
-        <div class="legend">
-          <span><i class="sw s0"></i>Nobody free</span>
-          <span><i class="sw s2"></i>Some free</span>
-          <span><i class="sw s4"></i>Everyone free</span>
+    <!-- 3 · Projections -->
+    <div id="tab-projections" class="tabpanel" role="tabpanel" hidden>
+      <section class="card results">
+        <div class="results-head">
+          <h2>Mentat Projections<small>The best hours to gather</small></h2>
+          <div class="legend">
+            <span><i class="sw s0"></i>Nobody free</span>
+            <span><i class="sw s2"></i>Some free</span>
+            <span><i class="sw s4"></i>Everyone free</span>
+          </div>
         </div>
+        <p id="waiting-note" class="warn" hidden></p>
+        <ol id="best" class="best"></ol>
+        <div class="grid-wrap">
+          <div id="grid" class="grid"></div>
+        </div>
+        <div id="tooltip" class="tooltip" hidden></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ================= Attendee view ================= -->
+  <main id="attend" class="attend" hidden>
+    <div id="preview-bar" class="banner" hidden>
+      Previewing what friends see. Nothing here is sent.
+      <button id="exit-preview" type="button" class="btn">Back to organizing</button>
+    </div>
+    <section class="card">
+      <p class="eyebrow">A summons from <b id="att-from">a friend</b></p>
+      <h2 id="att-title" class="att-title">Dune game time</h2>
+      <p id="att-when" class="hint"></p>
+      <label>Your name
+        <input id="att-name" type="text" placeholder="Chani" autocomplete="given-name" />
+      </label>
+      <div class="cal-connect">
+        <button id="att-cal-check" type="button" class="btn">Check my Google Calendar</button>
+        <span id="att-cal-status" class="hint">Optional: grays out blocks that clash with your calendar. Mentat sees only when you're busy, never event details.</span>
       </div>
-      <ol id="best" class="best"></ol>
-      <div class="grid-wrap">
-        <div id="grid" class="grid"></div>
-      </div>
-      <div id="tooltip" class="tooltip" hidden></div>
+      <p class="hint pick-hint">Tap every block you could play:</p>
+      <div id="att-days" class="manual-days"></div>
+      <button id="att-send" class="btn primary block">Send</button>
+      <p id="att-sent" class="sent" hidden></p>
+      <details id="att-copy-way" class="way">
+        <summary>Can't text from this device?</summary>
+        <p class="hint">Copy your answer link and send it any way you like.</p>
+        <div class="share-output">
+          <input id="att-link" type="text" readonly aria-label="Your answer link" />
+          <button id="att-copy" class="btn">Copy</button>
+        </div>
+      </details>
+      <details id="sharecal-way" class="way">
+        <summary id="sharecal-summary">Or share my calendar instead</summary>
+        <p class="hint">Instead of tapping blocks, let the organizer see your free/busy in Google Calendar.</p>
+        <ol id="sharecal-steps" class="steps"></ol>
+        <label>Your Google email
+          <input id="att-email" type="email" placeholder="chani@example.com" autocomplete="email" />
+        </label>
+        <button id="tell-organizer" class="btn primary block">Text my Google email</button>
+      </details>
+      <p class="hint">Only the blocks you mark are shared, plus your name. Secrecy is preserved.</p>
     </section>
+    <p class="organize-own"><button id="organize-own" type="button" class="linklike">Organizing your own game? Start here →</button></p>
   </main>
 
   <footer class="footer muted">

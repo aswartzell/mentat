@@ -11,38 +11,46 @@ mentats of Frank Herbert's *Dune*: sand-and-spice colors, dunes at dusk, and a b
 
 ## How it works
 
-- **Sign in with Google.** Mentat asks only for the `calendar.freebusy` scope,
-  so it sees when you're busy, never event titles or details. Sign-in happens in your
-  browser with Google Identity Services, and the access token is never sent anywhere
-  except Google.
-- **Add people by email.** This works when their free/busy is visible to you, for example
-  coworkers in the same Google Workspace, or calendars shared with you.
-- **Invite people whose calendars you can't see.** Click **Copy invite link** or **Text invite**.
-  Fill in your name, email and number under *Answer a Summons* first: the invite carries them.
-  Invitees answer one of two ways:
-  1. **Mark their free blocks (the default):** tap the blocks they could play and create a response
-     link. No Google needed. Anything they don't mark counts as busy, and they show up tagged "by hand".
-     Optionally, **Check my Google Calendar** signs them in and grays out blocks that clash with their
-     calendar. They send the link back, and you tap it (or paste it under *The Summoned*).
-  2. **Share their calendar:** in Google Calendar settings, share their calendar's free/busy with
-     your email ("See only free/busy"), then text you their Google email. You add that email under
-     *The Summoned* and Mentat reads their free/busy directly. They never sign in to Mentat.
-     Until they've shared, they show "Not shared with you yet".
-- **Pick a time.** Choose which days of the week count (Saturday and Sunday by default, for
-  game day) and how long the session runs (4 hours by default). Start times are either
-  **fixed blocks** (by default 8am, 10am, 12pm, 2pm, 4pm and 6pm, which makes 8–12, 10–2, 12–4,
-  2–6, 4–8 and 6–10) or **any time in a range**.
-  The heatmap shows how many people are free in each slot, and **Mentat Projections** ranks
-  the best windows.
-- **Text the group.** Each person can add a mobile number when they answer a summons. It
-  travels in their response link, or you can type numbers in with ☎ in the attendee list.
-  **Text group** opens your phone's Messages app with everyone's numbers and a draft
-  message, and **Text invite** does the same for the invite link. On a computer, use **Copy**.
-  **From Google** fills in your number from your Google profile, if one is set there and the
-  People API is turned on (see below).
-- **Add to Google Calendar** opens a pre-filled event with the attendees' emails.
+Mentat has two sides: the **organizer** gets three tabs, and **friends** who open an invite
+get a single screen.
 
-Plans, people and response links are saved in your browser's `localStorage`.
+### Organizer
+
+1. **The Gathering.** Set the plan: title, start date, how far ahead to look, which days of
+   the week (Saturday and Sunday by default), how long you'll play (4 hours by default) and the
+   start times, either **fixed blocks** (8am, 10am, 12pm, 2pm, 4pm and 6pm by default, which
+   makes 8–12, 10–2, … 6–10) or **any time in a range**. Fill in your name, mobile number and
+   Google email under **You**: invites carry them so answers come straight back to you. Then tap
+   the blocks *you* could play (optionally **Check my Google Calendar** grays out clashes).
+2. **The Summoned.** A response tracker. Add everyone you're expecting with their mobile from
+   your contacts. Each row shows *Not invited yet*, *Waiting · invited 2 hr ago*, *Answered* or,
+   for shared calendars, *Calendar ✓* / *Not shared yet*.
+   - **Invite** / **Nudge** texts that person a personal link, so their answer lands on their row.
+   - **Summon N waiting** texts everyone who hasn't answered in one group message.
+   - When a friend's answer arrives in Messages, tap the link: Mentat opens and shows
+     "Got Chani's answer ✓". Answers from the generic link match by name; a new name is added.
+   - ✎ edits a row, including the Google email of a friend who shared their calendar with you.
+   - **Preview what friends see** shows the attendee screen without sending anything.
+3. **Projections.** The best blocks for everyone counted, ranked, plus a heatmap of how many are
+   free in each slot. It says who you're still waiting on. **Text group** opens Messages with
+   everyone's numbers and a draft; **Add to Google Calendar** opens a pre-filled event.
+
+The app opens on the tab that fits: The Gathering for a new plan, The Summoned while answers are
+coming in, Projections once everyone has answered. If you change the plan after people have
+answered, they're flagged *answered an earlier plan* so you can nudge them.
+
+### Friends
+
+Opening an invite shows one screen: who's summoning them, the plan, their name (filled in for
+a personal invite), the blocks to tap, and **Send to Andrew**, which opens Messages to you with
+their reply link. No account, phone number or email needed. Optionally:
+
+- **Check my Google Calendar** signs them in (free/busy only) and grays out blocks that clash.
+- **Share my calendar instead**: they share their calendar's free/busy with your Google email
+  and text you their address; you add it to their row and Mentat reads it directly.
+
+Anything they don't tap counts as busy. Plans, people and answers are saved in your browser's
+`localStorage`; nothing is sent to a server.
 
 ## Setup
 
@@ -53,8 +61,8 @@ Plans, people and response links are saved in your browser's `localStorage`.
 3. **APIs & Services → OAuth consent screen**: configure it. Choose **External**, or
    **Internal** for a Workspace-only tool. Add the scope
    `https://www.googleapis.com/auth/calendar.freebusy`, plus the non-sensitive `openid`,
-   `.../auth/userinfo.email` and `.../auth/userinfo.profile`, which fill in each person's name and email
-   when they sign in. While the app is in *Testing*,
+   `.../auth/userinfo.email` and `.../auth/userinfo.profile`, which fill in names and emails
+   when people sign in. While the app is in *Testing*,
    add each user under **Test users**.
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
    - Application type: **Web application**

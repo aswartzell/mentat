@@ -25,7 +25,7 @@
     <p>When you choose to sign in with Google, Mentat asks for these permissions:</p>
     <ul>
       <li><strong>Calendar free/busy</strong> (<code>calendar.freebusy</code>). Mentat reads only when you are busy, for the dates of the plan you are working on. It cannot see event titles, descriptions, locations, attendees or any other event details, and it cannot create, change or delete events.</li>
-      <li><strong>Phone number</strong> (<code>user.phonenumbers.read</code>). This is requested only if you choose to fill in your mobile number from Google, so it can be included in a group text.</li>
+      <li><strong>Phone number</strong> (<code>user.phonenumbers.read</code>). This is requested only if you choose to fill in your mobile number from Google, so an organizer's invites can include it and friends can text their answers back.</li>
       <li><strong>Your name and email address</strong> (<code>openid</code>, <code>userinfo.profile</code>, <code>userinfo.email</code>). Mentat uses these only to fill in the “Your name” and “Your Google email” fields on your device if they are blank. You can change or clear them.</li>
     </ul>
 
@@ -37,7 +37,7 @@
     </ul>
 
     <h2>Invite and response links</h2>
-    <p>When you answer an invitation, Mentat creates a response link containing your name, any email or phone number you chose to enter, and your busy times within the plan's dates. No event details are included. This information is encoded in the link itself, and you decide whom to send it to. It is shared only with the people you send the link to. You can also answer without Google by marking your free times by hand, in which case the link contains only the times you marked.</p>
+    <p>When you answer an invitation, Mentat creates a reply link containing your name and the blocks you marked as free (everything else counts as busy) within the plan's dates. No event details, email address or phone number are included. If you check your Google Calendar first, Mentat uses your busy times only on your own device to gray out blocks that clash; they are not put in the link. The link is encoded in itself, and you decide whom to send it to. It is shared only with the people you send it to.</p>
     <p>Likewise, an invite link created by an organizer contains the plan (title, dates and times) and the organizer's name, email and phone number if they entered them, so invitees can reply. It is shared only with the people the organizer sends it to.</p>
 
     <h2>Google API Services User Data Policy</h2>
