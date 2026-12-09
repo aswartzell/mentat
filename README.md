@@ -52,6 +52,26 @@ their reply link. No account, phone number or email needed. Optionally:
 Anything they don't tap counts as busy. Plans, people and answers are saved in your browser's
 `localStorage`; nothing is sent to a server.
 
+### Optional: a copy in Google Sheets
+
+Organizers who sign in with Google are offered, once, to **Save to Google Sheets**. It's opt-in
+and Mentat works the same without it. When it's on, Mentat makes a spreadsheet in your own Drive
+for each plan and rewrites it whenever an answer arrives or the plan changes. It has these tabs:
+
+- **Best times**: the ranked blocks, who's free, busy or unknown.
+- **Responses**: everyone on The Summoned, with status, when they were invited and answered,
+  mobile, calendar email and how many blocks they're free for.
+- **Grid**: every candidate block with the free count and Free/Busy per person.
+- **Plan**: the plan's settings and when the sheet was last updated.
+
+Mentat asks only for `drive.file`, so it can open the sheets it makes and nothing else in your
+Drive. The sheet is private to you. Mentat has no backend, so it updates the sheet only while
+you have it open and are signed in. Google sign-ins last about an hour, and **Update now** on
+Projections catches up after that. Your browser stays the source of truth: edits made in the
+sheet's own tabs are overwritten, so add your own tabs for notes. **Stop updating** leaves the
+sheet in your Drive. A new plan gets a new sheet, and if you delete a plan's sheet, Mentat
+makes a new one on the next update.
+
 ## Setup
 
 ### 1. Create a Google OAuth Client ID
@@ -64,6 +84,9 @@ Anything they don't tap counts as busy. Plans, people and answers are saved in y
    `.../auth/userinfo.email` and `.../auth/userinfo.profile`, which fill in names and emails
    when people sign in. While the app is in *Testing*,
    add each user under **Test users**.
+   *(Optional, for **Save to Google Sheets**.)* Also enable the **Google Sheets API** in the
+   Library and add the non-sensitive scope `https://www.googleapis.com/auth/drive.file`. It's
+   only requested when an organizer turns the feature on.
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
    - Application type: **Web application**
    - Authorized JavaScript origins: `https://<your-user>.github.io` (and

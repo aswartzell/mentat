@@ -42,6 +42,13 @@
   </nav>
 
   <div id="banner" class="banner" hidden></div>
+  <div id="drive-offer" class="banner offer" hidden>
+    <p><b>Keep a copy in Google Sheets?</b> Mentat can make a spreadsheet in your Google Drive with everyone's answers and the best times, and keep it updated as answers arrive. It can open only the sheets it makes, nothing else in your Drive. Optional: everything works without it.</p>
+    <div class="offer-actions">
+      <button id="offer-yes" type="button" class="btn primary">Save to Google Sheets</button>
+      <button id="offer-no" type="button" class="btn ghost">Not now</button>
+    </div>
+  </div>
 
   <main id="organize" class="org">
     <!-- 1 · The Gathering -->
@@ -219,6 +226,16 @@
         </div>
         <div id="tooltip" class="tooltip" hidden></div>
       </section>
+      <section id="sheet-card" class="card sheet-card">
+        <h2>Google Sheets<small>A copy in your own Drive</small></h2>
+        <p id="sheet-status" class="hint"></p>
+        <div class="sheet-actions">
+          <button id="sheet-connect" type="button" class="btn">Save to Google Sheets</button>
+          <a id="sheet-open" class="btn primary" target="_blank" rel="noopener" hidden>Open the sheet</a>
+          <button id="sheet-sync" type="button" class="btn" hidden>Update now</button>
+          <button id="sheet-stop" type="button" class="btn ghost" hidden>Stop updating</button>
+        </div>
+      </section>
     </div>
   </main>
 
@@ -266,7 +283,7 @@
   </main>
 
   <footer class="footer muted">
-    Runs entirely in your browser. Calendar data goes straight from Google to this page and is never sent to a server.<br />A fan-made tool inspired by Frank Herbert's <em>Dune</em>. Not affiliated with or endorsed by its rights holders.
+    Runs entirely in your browser. Calendar data goes straight from Google to this page and is never sent to a server. If you turn on Google Sheets, your plan is also saved to a sheet in your own Google Drive.<br />A fan-made tool inspired by Frank Herbert's <em>Dune</em>. Not affiliated with or endorsed by its rights holders.
     <br /><a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms of Service</a> · <a href="https://github.com/aswartzell/mentat" target="_blank" rel="noopener">Open source (MIT)</a>
     <br /><span id="build" class="build"></span>
   </footer>
