@@ -108,3 +108,10 @@ everything either way.
   person's range count as *unknown*, not free.
 - Publishing the OAuth app to more than test users requires Google's verification, because
   calendar scopes are classed as sensitive.
+
+## License
+
+[MIT](LICENSE) © 2026 aswartzell. The license covers Mentat's code and original artwork
+only. *Dune* and its names, characters and marks belong to their respective rights holders;
+this is a fan-made tool, not affiliated with or endorsed by them, and the license grants no
+rights to them.
