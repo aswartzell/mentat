@@ -194,6 +194,7 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 }
 .tooltip b { display: block; margin-bottom: 2px; }
 
+.footer .build a { color: inherit; font-family: ui-monospace, Menlo, monospace; }
 .footer { text-align: center; padding: 10px 24px 28px; font-size: 12px; line-height: 1.7; }
 .grid .h b { font-family: var(--display); }
 .best .when { font-family: var(--display); font-size: 13px; letter-spacing: .02em; }

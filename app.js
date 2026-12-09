@@ -750,6 +750,17 @@
   const initialHash = location.hash; // so an invite/response link survives an update reload
   const loadedAt = Date.now();
 
+  function renderBuild() {
+    const el = $("build");
+    if (BUILD === "dev") { el.textContent = "Build: local copy"; return; }
+    const a = document.createElement("a");
+    a.href = `https://github.com/aswartzell/mentat/commit/${encodeURIComponent(BUILD)}`;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.textContent = BUILD;
+    el.append("Build ", a);
+  }
+
   async function checkForUpdate() {
     if (BUILD === "dev") return; // local copy, not a deploy
     try {
@@ -838,6 +849,7 @@
       hideBanner();
     });
     window.addEventListener("hashchange", () => { handleHash(); renderPlanInputs(); render(); });
+    renderBuild();
     checkForUpdate();
     // Phones keep tabs alive for days: check again whenever the page comes back into view.
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForUpdate(); });
