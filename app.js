@@ -234,7 +234,7 @@
         if (!c || (c.errors && c.errors.length)) {
           const reason = c?.errors?.[0]?.reason;
           p.status = "error";
-          p.error = reason === "notFound" ? "Can't see this calendar" : (reason || "No data");
+          p.error = reason === "notFound" ? "Not shared with you yet" : (reason || "No data");
           p.busy = null;
         } else {
           p.status = "ok";
@@ -275,7 +275,7 @@
 
   function planPayload() {
     const p = state.plan;
-    return { t: p.title, s: p.startDate, n: p.days, a: p.workStart, b: p.workEnd, d: p.duration, g: p.step, z: p.tz, k: p.daysOfWeek.reduce((m, d) => m | (1 << d), 0), m: p.startMode === "any" ? "a" : "b", x: p.blocks, f: state.me.name || "" };
+    return { t: p.title, s: p.startDate, n: p.days, a: p.workStart, b: p.workEnd, d: p.duration, g: p.step, z: p.tz, k: p.daysOfWeek.reduce((m, d) => m | (1 << d), 0), m: p.startMode === "any" ? "a" : "b", x: p.blocks, f: state.me.name || "", ...(state.me.email ? { oe: state.me.email } : {}), ...(state.me.phone ? { op: state.me.phone } : {}) };
   }
   function applyPlanPayload(x) {
     state.plan = {
@@ -287,7 +287,7 @@
         : x.w !== undefined ? (x.w ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6]) : [6, 0],
       startMode: x.m === "a" ? "any" : "blocks",
       blocks: Array.isArray(x.x) && x.x.length ? x.x.map(Number).filter((n) => n >= 0 && n < 1440).slice(0, 24) : defaultPlan().blocks,
-      from: String(x.f || ""),
+      from: String(x.f || ""), fromEmail: String(x.oe || "").slice(0, 200), fromPhone: normalizePhone(x.op),
     };
   }
 
@@ -303,21 +303,28 @@
       const busy = mergeIntervals((cals.primary?.busy || []).map((b) => [
         Math.max(start, Date.parse(b.start)), Math.min(end, Date.parse(b.end)),
       ]));
-      const s = Math.floor(start / MIN);
-      const enc = busy.map(([a, b]) => `${(Math.floor(a / MIN) - s).toString(36)}.${(Math.ceil(b / MIN) - Math.floor(a / MIN)).toString(36)}`).join(",");
-      const payload = { v: 1, n: name, e: $("my-email").value.trim(), s, d: Math.floor(end / MIN), b: enc };
-      const phone = normalizePhone($("my-phone").value);
-      if (phone) payload.p = phone;
-      const link = `${baseUrl()}#r=${b64e(payload)}`;
-      $("share-link").value = link;
-      $("share-output").hidden = false;
-      await copy(link);
-      showBanner(`Response link copied: ${busy.length} busy block${busy.length === 1 ? "" : "s"}, no event details. Send it back to ${state.plan.from || "whoever summoned you"}.`);
+      await finishResponse(name, busy, start, end, {},
+        `${busy.length} busy block${busy.length === 1 ? "" : "s"}, no event details`);
     } catch (e) {
       if (e.message !== "no-client-id" && e.message !== "gis-not-loaded") showBanner(e.message, "error");
     } finally {
       btn.disabled = false;
     }
+  }
+
+  /** Encode busy intervals into a response link, show it, copy it. */
+  async function finishResponse(name, busy, start, end, extra, summary) {
+    const s = Math.floor(start / MIN);
+    const enc = busy.map(([a, b]) => `${(Math.floor(a / MIN) - s).toString(36)}.${(Math.ceil(b / MIN) - Math.floor(a / MIN)).toString(36)}`).join(",");
+    const payload = { v: 1, n: name, e: $("my-email").value.trim(), s, d: Math.floor(end / MIN), b: enc, ...extra };
+    const phone = normalizePhone($("my-phone").value);
+    if (phone) payload.p = phone;
+    const link = `${baseUrl()}#r=${b64e(payload)}`;
+    $("share-link").value = link;
+    $("share-output").hidden = false;
+    $("share-output").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    await copy(link);
+    showBanner(`Response link copied (${summary}). Send it back to ${state.plan.from || "whoever summoned you"}.`);
   }
 
   function parseResponse(text) {
@@ -338,6 +345,7 @@
     };
     const phone = normalizePhone(x.p);
     if (phone) out.phone = phone; // only set, so re-adding a link never wipes a number typed in by hand
+    out.manual = x.h === 1;
     return out;
   }
 
@@ -465,7 +473,7 @@
       if (p.phone) { const sm = document.createElement("small"); sm.textContent = p.phone; who.append(sm); }
       const tag = document.createElement("span");
       tag.className = "tag";
-      tag.textContent = { me: "you", email: "calendar", link: "link", demo: "demo" }[p.kind] || "";
+      tag.textContent = p.kind === "link" && p.manual ? "by hand" : ({ me: "you", email: "calendar", link: "link", demo: "demo" }[p.kind] || "");
       const st = document.createElement("span");
       st.className = "state" + (p.status === "error" ? " err" : "");
       st.textContent = p.status === "loading" ? "…" : p.status === "error" ? p.error : p.status === "ok" ? "✓" : "";
@@ -606,6 +614,8 @@
 
   function render() {
     renderPeople();
+    renderManual();
+    renderShareCal();
     const people = counted();
     renderGrid(people);
     renderBest(people);
@@ -735,7 +745,7 @@
         const x = b64d(h.slice(3));
         applyPlanPayload(x);
         save();
-        showBanner(`${x.f ? x.f + " summons you" : "You have been summoned"} to share availability${x.t ? ` for “${x.t}”` : ""}. Enter your name below, then click “Create my response link” and send the link back.`);
+        showBanner(`${x.f ? x.f + " summons you" : "You have been summoned"} to share availability${x.t ? ` for “${x.t}”` : ""}. Enter your name below, pick one of the three ways to share when you're free, and send back what it gives you.`);
         setTimeout(() => $("respond-section").scrollIntoView({ behavior: "smooth" }), 100);
       } catch (_) { showBanner("That invite link is damaged.", "error"); }
     } else if (h.startsWith("#r=")) {
@@ -833,6 +843,9 @@
         : "Invite link copied. Tip: fill in “Your name” under Share my availability so invitees know who it's from.");
     });
     $("share-btn").addEventListener("click", createResponseLink);
+    $("manual-btn").addEventListener("click", createManualLink);
+    $("tell-organizer").addEventListener("click", tellOrganizer);
+    for (const id of ["my-name", "my-email"]) $(id).addEventListener("input", renderShareCal);
     $("copy-share").addEventListener("click", () => copy($("share-link").value));
     $("save-client-id").addEventListener("click", () => {
       const v = $("client-id").value.trim();
@@ -853,6 +866,108 @@
     checkForUpdate();
     // Phones keep tabs alive for days: check again whenever the page comes back into view.
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForUpdate(); });
+  }
+
+  /* ---------------- Mark my free blocks by hand ---------------- */
+
+  /** The windows people tap: the plan's blocks, or hourly slots for "any time in a range". */
+  function manualSlots() {
+    const p = state.plan;
+    if (p.startMode !== "any") return p.blocks.map((m) => [m, m + p.duration]);
+    const out = [];
+    for (let m = hhmmToMin(p.workStart); m + 60 <= hhmmToMin(p.workEnd); m += 60) out.push([m, m + 60]);
+    return out;
+  }
+  const slotKey = (d, m) => `${d}|${m}`;
+
+  function renderManual() {
+    const box = $("manual-days");
+    box.replaceChildren();
+    const sel = new Set(state.manualFree || []);
+    const tz = state.plan.tz, blocks = state.plan.startMode !== "any", now = Date.now();
+    for (const d of visibleDays()) {
+      const slots = manualSlots().filter(([a]) => zonedToUtc(d, a, tz) > now);
+      if (!slots.length) continue;
+      const row = el("div", "manual-day");
+      const label = el("div", "manual-label");
+      label.textContent = fmt(zonedToUtc(d, 720, tz), tz, { weekday: "long", month: "short", day: "numeric" });
+      const chips = el("div", "chips");
+      for (const [a, b] of slots) {
+        const key = slotKey(d, a);
+        const chip = el("button", "chip" + (sel.has(key) ? " on" : ""));
+        chip.type = "button";
+        chip.textContent = blocks ? `${fmtMin(a)}–${fmtMin(b)}` : fmtMin(a);
+        chip.setAttribute("aria-pressed", String(sel.has(key)));
+        chip.addEventListener("click", () => {
+          const set = new Set(state.manualFree || []);
+          if (set.has(key)) set.delete(key); else set.add(key);
+          state.manualFree = [...set];
+          save();
+          chip.classList.toggle("on", set.has(key));
+          chip.setAttribute("aria-pressed", String(set.has(key)));
+        });
+        chips.append(chip);
+      }
+      row.append(label, chips);
+      box.append(row);
+    }
+    if (!box.children.length) {
+      const p = el("p", "hint");
+      p.textContent = "No upcoming days in this plan.";
+      box.append(p);
+    }
+  }
+
+  async function createManualLink() {
+    const name = $("my-name").value.trim();
+    if (!name) { showBanner("Add your name so the organizer knows whose availability this is.", "error"); $("my-name").focus(); return; }
+    const { start, end } = planWindow();
+    const tz = state.plan.tz;
+    const valid = new Map();
+    for (const d of visibleDays()) for (const [a, b] of manualSlots()) valid.set(slotKey(d, a), [zonedToUtc(d, a, tz), zonedToUtc(d, b, tz)]);
+    const free = mergeIntervals((state.manualFree || []).filter((k) => valid.has(k)).map((k) => valid.get(k))
+      .map(([a, b]) => [Math.max(start, a), Math.min(end, b)]));
+    if (!free.length) { showBanner("Tap at least one block when you're free.", "error"); return; }
+    // Everything you didn't mark counts as busy.
+    const busy = [];
+    let cur = start;
+    for (const [a, b] of free) { if (a > cur) busy.push([cur, a]); cur = Math.max(cur, b); }
+    if (cur < end) busy.push([cur, end]);
+    const n = (state.manualFree || []).filter((k) => valid.has(k)).length;
+    await finishResponse(name, busy, start, end, { h: 1 }, `${n} free block${n === 1 ? "" : "s"} marked by hand`);
+  }
+
+  /* ---------------- Share my calendar instead ---------------- */
+
+  function renderShareCal() {
+    const ol = $("sharecal-steps");
+    ol.replaceChildren();
+    const who = state.plan.from || "the organizer";
+    const step = (...parts) => { const li = document.createElement("li"); li.append(...parts); ol.append(li); };
+    const link = el("a");
+    link.href = "https://calendar.google.com/calendar/r/settings";
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Google Calendar settings";
+    step("Open ", link, " on a computer. (On a phone, open it in your browser and switch to the desktop site: the Calendar app can't share.)");
+    step("Under “Settings for my calendars”, pick your calendar, then “Share with specific people or groups” → “Add people and groups”.");
+    const target = el("b");
+    target.textContent = state.plan.fromEmail || `${who}'s Google email`;
+    step("Add ", target, ", set the permission to “See only free/busy (hide details)”, and send.");
+    step(`Fill in “Your Google email” above, then tap below so ${who} can add you.`);
+    $("tell-organizer").textContent = state.plan.from ? `Text ${state.plan.from} my Google email` : "Text my Google email";
+  }
+
+  function tellOrganizer() {
+    const email = $("my-email").value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      showBanner("Fill in “Your Google email” first: it's the address you shared your calendar from.", "error");
+      $("my-email").focus();
+      return;
+    }
+    const name = $("my-name").value.trim();
+    const body = `I shared my calendar's free/busy with you for ${state.plan.title || DEFAULT_TITLE}. Add me in Mentat with: ${email}${name ? ` (${name})` : ""}`;
+    location.href = smsHref(state.plan.fromPhone ? [state.plan.fromPhone] : [], body);
   }
 
   /* ---------------- Phones & texting ---------------- */

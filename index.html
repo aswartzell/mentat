@@ -107,7 +107,7 @@
           <button id="copy-invite" class="btn">Copy invite link</button>
           <button id="text-invite" class="btn">Text invite</button>
         </div>
-        <p class="hint">An invite link is a message cylinder: send it to people whose calendars you can't see. They sign in, and send you back a response link with only their busy times.</p>
+        <p class="hint">An invite link is a message cylinder: send it to people whose calendars you can't see. Fill in your name, email and number under Answer a Summons first: the invite carries them, so people can reply to you or share their calendar with you.</p>
       </section>
 
       <section>
@@ -126,11 +126,11 @@
       </section>
 
       <section id="respond-section">
-        <h2>Answer a Summons<small>Share your availability</small></h2>
+        <h2>Answer a Summons<small>Share when you're free, any of three ways</small></h2>
         <label>Your name
           <input id="my-name" type="text" placeholder="Duncan" />
         </label>
-        <label>Your email <span class="muted">(optional, used for the invite)</span>
+        <label>Your Google email <span class="muted">(optional, used for invites)</span>
           <input id="my-email" type="email" placeholder="duncan@example.com" />
         </label>
         <label>Your mobile number <span class="muted">(for group texts)</span>
@@ -139,7 +139,23 @@
             <button id="phone-from-google" type="button" class="btn ghost" title="Use the phone number on your Google profile">From Google</button>
           </span>
         </label>
-        <button id="share-btn" class="btn block">Create my response link</button>
+        <div class="way">
+          <h3>1 · With Google <span class="muted">(quickest)</span></h3>
+          <p class="hint">Sign in once. Mentat reads only when you're busy.</p>
+          <button id="share-btn" class="btn primary block">Create my response link</button>
+        </div>
+        <details id="manual-way" class="way">
+          <summary>2 · Mark my free blocks by hand</summary>
+          <p class="hint">No Google needed. Tap every block you could play, then create your link.</p>
+          <div id="manual-days" class="manual-days"></div>
+          <button id="manual-btn" class="btn primary block">Create my response link</button>
+        </details>
+        <details id="sharecal-way" class="way">
+          <summary>3 · Share my calendar instead</summary>
+          <p class="hint">No sign-in here: let the organizer see your free/busy in Google Calendar.</p>
+          <ol id="sharecal-steps" class="steps"></ol>
+          <button id="tell-organizer" class="btn primary block">Text my Google email</button>
+        </details>
         <div id="share-output" class="share-output" hidden>
           <input id="share-link" type="text" readonly />
           <button id="copy-share" class="btn">Copy</button>

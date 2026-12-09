@@ -17,9 +17,17 @@ mentats of Frank Herbert's *Dune*: sand-and-spice colors, dunes at dusk, and a b
   except Google.
 - **Add people by email.** This works when their free/busy is visible to you, for example
   coworkers in the same Google Workspace, or calendars shared with you.
-- **Invite people whose calendars you can't see.** Click **Copy invite link** and send it.
-  They open it, sign in, and click **Create my response link**. That link holds only their
-  busy blocks for the plan's dates. They send it back and you paste it under **People**.
+- **Invite people whose calendars you can't see.** Click **Copy invite link** or **Text invite**.
+  Fill in your name, email and number under *Answer a Summons* first: the invite carries them.
+  Invitees answer one of three ways:
+  1. **With Google:** sign in, then click **Create my response link**. The link holds only their
+     busy blocks for the plan's dates. They send it back and you paste it under *The Summoned*.
+  2. **By hand, no Google:** tap the blocks they're free for and create a response link the same way.
+     Anything they don't mark counts as busy, and they show up tagged "by hand".
+  3. **Share their calendar:** in Google Calendar settings, share their calendar's free/busy with
+     your email ("See only free/busy"), then text you their Google email. You add that email under
+     *The Summoned* and Mentat reads their free/busy directly. They never sign in to Mentat.
+     Until they've shared, they show "Not shared with you yet"
 - **Pick a time.** Choose which days of the week count (Saturday and Sunday by default, for
   game day) and how long the session runs (4 hours by default). Start times are either
   **fixed blocks** (by default 8am, 10am, 12pm, 2pm, 4pm and 6pm, which makes 8–12, 10–2, 12–4,
