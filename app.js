@@ -220,6 +220,14 @@
     if (t && t.exp > Date.now() + 60000) token = t;
   } catch (_) { /* ignore */ }
 
+  /** True when the deploy filled in config.js, so Settings isn't needed. */
+  const deployedClientId = () => !((window.MENTAT_CONFIG || {}).googleClientId || "__").startsWith("__");
+  function showSettings(force) {
+    const s = $("settings");
+    s.hidden = deployedClientId() && !force;
+    if (force) { s.open = true; setTimeout(() => s.scrollIntoView({ behavior: "smooth", block: "center" }), 50); }
+  }
+
   function clientId() {
     const local = localStorage.getItem(CLIENT_ID_KEY);
     if (local) return local;
@@ -1264,7 +1272,13 @@
 
   function handleHash() {
     const h = location.hash;
-    if (h.startsWith("#p=")) {
+    if (h === "#settings") { // hidden when the deploy provides a client ID; this reaches it anyway
+      preview = null;
+      state.view = "organize";
+      tab = "gathering";
+      showView("organize");
+      showSettings(true);
+    } else if (h.startsWith("#p=")) {
       try { openInvite(b64d(h.slice(3))); } catch (_) { showBanner("That invite link is damaged.", "error"); }
     } else if (h.startsWith("#r=")) {
       preview = null;
@@ -1396,7 +1410,7 @@
       showBanner(v ? "Client ID saved in this browser." : "Using the deployed Client ID.");
     });
     $("load-demo").addEventListener("click", loadDemo);
-    $("clear-all").addEventListener("click", () => {
+    const startOver = () => {
       if (!confirm("Remove everyone, their answers and your picks, and start a new plan?")) return;
       const keepMe = state.me;
       state = { ...freshState(), me: keepMe };
@@ -1405,7 +1419,10 @@
       tab = "gathering";
       hideBanner();
       showView("organize");
-    });
+    };
+    $("clear-all").addEventListener("click", startOver);
+    $("new-plan").addEventListener("click", startOver);
+    showSettings(false);
 
     // Attendee
     $("att-name").addEventListener("input", () => { att().answer.name = $("att-name").value.trim(); if (!preview) save(); });

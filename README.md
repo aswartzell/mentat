@@ -95,6 +95,11 @@ python3 -m http.server 8000
 Paste your client ID in **Settings** in the app, or put it in `config.js`. To look around
 without Google, use **Settings → Load demo data**.
 
+The **Settings** panel (client ID override, demo data, clear everything) only shows when
+`config.js` has no client ID, as in a local copy. On the deployed site it's hidden; open
+`…/mentat/#settings` to reach it anyway. **Start a new plan…** on The Gathering clears
+everything either way.
+
 ## Notes and limits
 
 - Google's free/busy API returns "notFound" for calendars you don't have access to. Use invite
