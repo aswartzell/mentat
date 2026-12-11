@@ -1528,6 +1528,27 @@
     showView("organize");
   }
 
+  /**
+   * A reply link to the invite this browser answered (not to a plan it organizes) is the friend's
+   * own answer, tapped in their sent message. Reopen it so they can change it and send again.
+   */
+  function reopenOwnAnswer(h) {
+    let r;
+    try { r = parseResponse(h); } catch (_) { return false; }
+    const inv = state.invite;
+    if (!inv || !r.planId || r.planId !== inv.id || r.planId === state.plan.id) return false;
+    if (r.w && inv.w && r.w !== inv.w) return false;
+    preview = null;
+    state.view = "attend";
+    if (!state.answer.name) state.answer.name = r.name;
+    save();
+    attPicker.forget();
+    $("att-link").value = "";
+    showView("attend");
+    showBanner(`This is your answer to ${planTitle(inv)}. To change it, tap different blocks and send again; your newest answer replaces the old one.`);
+    return true;
+  }
+
   function handleHash() {
     const h = location.hash;
     if (h === "#settings") { // hidden when the deploy provides a client ID; this reaches it anyway
@@ -1538,6 +1559,8 @@
       showSettings(true);
     } else if (h.startsWith("#p=")) {
       try { openInvite(b64d(h.slice(3))); } catch (_) { showBanner("That invite link is damaged.", "error"); }
+    } else if (h.startsWith("#r=") && reopenOwnAnswer(h)) {
+      // A friend tapped the reply link they sent: back to their answer, not the organizer's tabs.
     } else if (h.startsWith("#r=")) {
       preview = null;
       state.view = "organize";
