@@ -82,6 +82,7 @@ code { font-size: 12px; }
   background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent);
 }
 .cancelled-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; border-left-color: var(--danger); max-width: 1000px; margin: 0 auto 12px !important; }
+.switch-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; max-width: 1000px; margin: 0 auto 12px !important; padding: 8px 12px; font-size: 13px; }
 .cancelled-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .banner.error { background: #fbe9e5; border-color: #f0c2b8; color: #6d2416; }
 @media (prefers-color-scheme: dark) { .banner.error { background: #3a201b; border-color: #6d3328; color: #f3c3b8; } }

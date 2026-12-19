@@ -1049,8 +1049,26 @@
     $("auth").hidden = attend; // attendees get their own "Check my Google Calendar" button
     document.body.classList.toggle("attending", attend);
     $("preview-bar").hidden = !preview;
+    renderSwitchBars(v);
     if (attend) renderAttend();
     else { renderPlanInputs(); renderAll(); setTab(tab); }
+  }
+  /** True when this browser is organizing a plan of its own (not just answering someone's invite). */
+  const hasOwnPlan = () => state.people.length > 0 || (state.myPicks || []).length > 0 || !!state.plan.movie;
+  /** The bars that move an organizer between their own plan and a friend's invite they're answering. */
+  function renderSwitchBars(v) {
+    const inv = state.invite, own = hasOwnPlan();
+    $("own-plan-bar").hidden = !(v === "attend" && !preview && own);
+    if (v === "attend" && own) $("own-plan-text").textContent = `This is ${inv?.from ? inv.from + "'s" : "a friend's"} summons. Your own plan, ${planTitle(state.plan)}, is saved.`;
+    const showOther = v === "organize" && !!inv && inv.id !== state.plan.id;
+    $("other-invite-bar").hidden = !showOther;
+    if (showOther) {
+      const who = inv.from ? `${inv.from}'s` : "a friend's";
+      $("other-invite-text").textContent = state.answer.sentAt
+        ? `You answered ${who} summons to ${planTitle(inv)}.`
+        : `You also have ${who} summons to ${planTitle(inv)} to answer.`;
+      $("open-other-invite").textContent = state.answer.sentAt ? "Change my answer" : "Answer it";
+    }
   }
   const currentView = () => (preview || (state.view === "attend" && state.invite) ? "attend" : "organize");
 
@@ -1899,17 +1917,29 @@
     });
     $("tell-organizer").addEventListener("click", tellOrganizer);
     $("exit-preview").addEventListener("click", endPreview);
-    $("organize-own").addEventListener("click", () => {
+    const toOwnPlan = () => {
       if (preview) { endPreview(); return; }
-      state.view = "organize";
-      state.invite = null;
+      state.view = "organize"; // the friend's invite stays, so "Answer it" can bring it back
       save();
       hideBanner();
       tab = stageTab();
       showView("organize");
+    };
+    $("organize-own").addEventListener("click", toOwnPlan);
+    $("back-to-plan").addEventListener("click", toOwnPlan);
+    $("open-other-invite").addEventListener("click", () => {
+      if (!state.invite) return;
+      state.view = "attend";
+      save();
+      attPicker.forget();
+      hideBanner();
+      showView("attend");
     });
 
     window.addEventListener("hashchange", handleHash);
+    // Opened without a link (from the home screen, say): an organizer lands on their own plan,
+    // not on a friend's invite they answered earlier.
+    if (!location.hash && state.view === "attend" && hasOwnPlan()) { state.view = "organize"; store(); }
     showView(currentView());
     handleHash();
     if (state.drive.on && currentView() === "organize") syncSheet(); // catch up when already signed in

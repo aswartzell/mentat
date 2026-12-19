@@ -51,6 +51,10 @@
   </div>
 
   <main id="organize" class="org">
+    <div id="other-invite-bar" class="banner switch-bar" hidden>
+      <span id="other-invite-text"></span>
+      <button id="open-other-invite" type="button" class="btn">Open it</button>
+    </div>
     <div id="cancelled-bar" class="banner cancelled-bar" hidden>
       <span id="cancelled-text">This plan is cancelled.</span>
       <span class="cancelled-actions">
@@ -264,6 +268,10 @@
 
   <!-- ================= Attendee view ================= -->
   <main id="attend" class="attend" hidden>
+    <div id="own-plan-bar" class="banner switch-bar" hidden>
+      <span id="own-plan-text">You have a plan of your own going.</span>
+      <button id="back-to-plan" type="button" class="btn">Back to my plan</button>
+    </div>
     <div id="preview-bar" class="banner" hidden>
       Previewing what friends see. Nothing here is sent.
       <button id="exit-preview" type="button" class="btn">Back to organizing</button>
