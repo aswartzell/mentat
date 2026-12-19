@@ -16,6 +16,11 @@ Options -Indexes
   RewriteRule ^version\.json$ version.php [L]
   RewriteRule ^index\.html$ index.php [L]
 
+  # Pages without .html, as GitHub Pages serves them (/about, /privacy, /terms).
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME}.html -f
+  RewriteRule ^([a-z-]+)$ $1.html [L]
+
   # Not for the web: Git data, tests, docs, the helpers' shared code.
   RewriteRule ^(\.git|\.github|tests|tools)(/|$) - [R=404,L]
   RewriteRule ^(README\.md|LICENSE|CLAUDE\.md|AGENTS\.md|api/_common\.php)$ - [R=404,L]

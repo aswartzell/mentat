@@ -29,7 +29,7 @@ if (preg_match('/^[A-Za-z0-9]{8,16}$/', $s)) {
     if ($preview) $card = array_merge($card, $preview);
 }
 
-$esc = fn($t) => htmlspecialchars($t, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+$esc = fn($t) => htmlspecialchars($t, ENT_QUOTES, 'UTF-8'); // &#039; for ', which every preview reader knows
 $html = str_replace('https://mentat.lentil.red/img/og.jpg', $esc($base . 'img/og.jpg'), $html);
 $html = str_replace('<meta property="og:url" content="https://mentat.lentil.red/" />', '<meta property="og:url" content="' . $esc($card['url']) . '" />', $html);
 if ($card['title']) {
