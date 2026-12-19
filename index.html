@@ -51,10 +51,7 @@
   </div>
 
   <main id="organize" class="org">
-    <div id="other-invite-bar" class="banner switch-bar" hidden>
-      <span id="other-invite-text"></span>
-      <button id="open-other-invite" type="button" class="btn">Open it</button>
-    </div>
+    <section id="org-invites" class="card invites" hidden aria-label="Your invites"></section>
     <div id="cancelled-bar" class="banner cancelled-bar" hidden>
       <span id="cancelled-text">This plan is cancelled.</span>
       <span class="cancelled-actions">
@@ -313,6 +310,7 @@
       <p class="hint">Only the blocks you mark are shared, plus your name. Secrecy is preserved.</p>
       </div>
     </section>
+    <section id="att-invites" class="card invites" hidden aria-label="Your other invites"></section>
     <p class="organize-own"><button id="organize-own" type="button" class="linklike">Organizing your own game? Start here →</button></p>
   </main>
 

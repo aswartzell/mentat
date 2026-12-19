@@ -83,6 +83,17 @@ code { font-size: 12px; }
 }
 .cancelled-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; border-left-color: var(--danger); max-width: 1000px; margin: 0 auto 12px !important; }
 .switch-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; max-width: 1000px; margin: 0 auto 12px !important; padding: 8px 12px; font-size: 13px; }
+.invites { max-width: 1000px; margin-left: auto; margin-right: auto; padding-top: 14px; padding-bottom: 10px; }
+.invites-head { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+.invite-list { list-style: none; margin: 0; padding: 0; }
+.invite-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line, rgba(0,0,0,.08)); }
+.invite-row:first-child { border-top: 0; }
+.invite-text { flex: 1; min-width: 0; }
+.invite-text strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.invite-text small { color: var(--muted); }
+.invite-row.off strong { text-decoration: line-through; color: var(--muted); }
+.invite-row .btn { padding: 6px 12px; font-size: 14px; }
+.invite-row .x { background: none; border: 0; font-size: 20px; color: var(--muted); cursor: pointer; padding: 4px 6px; }
 .cancelled-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .banner.error { background: #fbe9e5; border-color: #f0c2b8; color: #6d2416; }
 @media (prefers-color-scheme: dark) { .banner.error { background: #3a201b; border-color: #6d3328; color: #f3c3b8; } }

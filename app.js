@@ -135,7 +135,8 @@
   });
   const freshState = () => ({
     view: "organize", plan: defaultPlan(), people: [], me: {}, myPicks: [],
-    invite: null, answer: { name: "", email: "", picks: [], forRef: "", sentAt: 0 },
+    invite: null, answer: { name: "", email: "", picks: [], forRef: "", sentAt: 0 }, // the invite on screen
+    invites: [], // every invite opened here: [{ invite, answer, seenAt }]; the one on screen is synced into it
     drive: { on: false, asked: false }, // the organizer's choice about Google Sheets; kept across plans
     sheet: null, // { id, url, planId, at }: this plan's spreadsheet
   });
@@ -153,6 +154,11 @@
     const out = { ...freshState(), ...s, plan: { ...defaultPlan(), ...s.plan } };
     out.answer = { ...freshState().answer, ...(s.answer || {}) };
     out.drive = { ...freshState().drive, ...(s.drive || {}) };
+    if (!Array.isArray(out.invites)) out.invites = [];
+    if (out.invite && !out.invites.some((e) => e.invite.id === out.invite.id)) out.invites.push({ invite: out.invite, answer: out.answer, seenAt: Date.now() });
+    // Invites whose dates ended more than a week ago drop off.
+    out.invites = out.invites.filter((e) => e && e.invite && inviteEnd(e.invite) > Date.now() - 7 * 86400000);
+    if (out.invite && !out.invites.some((e) => e.invite.id === out.invite.id)) { out.invite = null; out.view = "organize"; }
     if (!s.plan.id) migrateOld(out, s);
     return out;
   }
@@ -176,7 +182,22 @@
     }
     delete out.manualFree;
   }
-  function store() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+  function store() { syncActiveInvite(); localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+  /** Copy the invite on screen (and the answer in progress) into the list of invites. */
+  function syncActiveInvite() {
+    if (!state.invite) return;
+    const i = state.invites.findIndex((e) => e.invite.id === state.invite.id);
+    const entry = { invite: state.invite, answer: state.answer, seenAt: i >= 0 ? state.invites[i].seenAt : Date.now() };
+    if (i >= 0) state.invites[i] = entry; else state.invites.unshift(entry);
+  }
+  /** When an invite's dates end (from the plan's own fields, so it works before anything else loads). */
+  function inviteEnd(inv) {
+    if (inv.startMode === "movie" && inv.movie && inv.movie.shows && inv.movie.shows.length) {
+      const last = inv.movie.shows.map((x) => x.date).sort().pop();
+      return Date.parse(last) + 2 * 86400000;
+    }
+    return Date.parse(inv.startDate || "1970-01-01") + ((inv.days || 28) + 1) * 86400000;
+  }
   /** Save locally and, if the organizer turned on Google Sheets, queue an update of their sheet. */
   function save() {
     store();
@@ -1056,20 +1077,45 @@
   }
   /** True when this browser is organizing a plan of its own (not just answering someone's invite). */
   const hasOwnPlan = () => state.people.length > 0 || (state.myPicks || []).length > 0 || !!state.plan.movie;
-  /** The bars that move an organizer between their own plan and a friend's invite they're answering. */
+  /** "Your invites": every summons opened here, on the plan screen and (the others) on an invite. */
   function renderSwitchBars(v) {
-    const inv = state.invite, own = hasOwnPlan();
+    const own = hasOwnPlan(), active = v === "attend" && !preview && state.invite ? state.invite.id : null;
     $("own-plan-bar").hidden = !(v === "attend" && !preview && own);
-    if (v === "attend" && own) $("own-plan-text").textContent = `This is ${inv?.from ? inv.from + "'s" : "a friend's"} summons. Your own plan, ${planTitle(state.plan)}, is saved.`;
-    const showOther = v === "organize" && !!inv && inv.id !== state.plan.id;
-    $("other-invite-bar").hidden = !showOther;
-    if (showOther) {
-      const who = inv.from ? `${inv.from}'s` : "a friend's";
-      $("other-invite-text").textContent = state.answer.sentAt
-        ? `You answered ${who} summons to ${planTitle(inv)}.`
-        : `You also have ${who} summons to ${planTitle(inv)} to answer.`;
-      $("open-other-invite").textContent = state.answer.sentAt ? "Change my answer" : "Answer it";
+    if (v === "attend" && own) $("own-plan-text").textContent = `Your own plan, ${planTitle(state.plan)}, is saved.`;
+    syncActiveInvite();
+    const list = preview ? [] : state.invites.filter((e) => e.invite.id !== active && e.invite.id !== state.plan.id);
+    const box = $(v === "attend" ? "att-invites" : "org-invites");
+    $(v === "attend" ? "org-invites" : "att-invites").hidden = true;
+    box.hidden = !list.length;
+    if (!list.length) return;
+    const head = el("div", "invites-head");
+    head.textContent = v === "attend" ? "Your other invites" : "Your invites";
+    const ul = el("ul", "invite-list");
+    for (const e of list.sort((a, b) => (b.seenAt || 0) - (a.seenAt || 0))) {
+      checkPlanStatus(e.invite);
+      const st = planStatus.get(e.invite.id);
+      const off = st && st !== "loading" && st.status === "cancelled";
+      const li = el("li", "invite-row" + (off ? " off" : ""));
+      const text = el("div", "invite-text");
+      const t = el("strong");
+      t.textContent = planTitle(e.invite);
+      const sub = el("small");
+      sub.textContent = [e.invite.from ? `from ${e.invite.from}` : "", off ? "Cancelled" : e.answer.sentAt ? `Answered ${ago(e.answer.sentAt)}` : "Not answered yet"].filter(Boolean).join(" · ");
+      text.append(t, sub);
+      const open = el("button", "btn" + (!off && !e.answer.sentAt ? " primary" : ""));
+      open.type = "button";
+      open.textContent = off ? "View" : e.answer.sentAt ? "Change" : "Answer";
+      open.addEventListener("click", () => showInvite(e.invite.id));
+      const x = el("button", "x");
+      x.type = "button";
+      x.textContent = "×";
+      x.title = "Remove from this list (opening its link again brings it back)";
+      x.setAttribute("aria-label", `Remove ${planTitle(e.invite)} from your invites`);
+      x.addEventListener("click", () => dismissInvite(e.invite.id));
+      li.append(text, open, x);
+      ul.append(li);
     }
+    box.replaceChildren(head, ul);
   }
   const currentView = () => (preview || (state.view === "attend" && state.invite) ? "attend" : "organize");
 
@@ -1690,16 +1736,50 @@
   function openInvite(x) {
     const inv = planFromPayload(x);
     if (inv.id && inv.id === state.plan.id) { startPreview(); return; }
-    const sameInvite = state.invite && state.invite.ref === inv.ref && state.invite.w === inv.w;
+    syncActiveInvite();
+    const prev = state.invites.find((e) => e.invite.id === inv.id);
+    // The same plan opened again keeps its answer, unless the link is for someone else or the plan changed.
+    const sameInvite = prev && prev.invite.ref === inv.ref && prev.invite.w === inv.w;
+    const lastName = state.answer.name || state.invites.map((e) => e.answer.name).find(Boolean) || "";
+    const lastEmail = state.answer.email || "";
     state.invite = inv;
     state.view = "attend";
-    if (!sameInvite) state.answer = { ...state.answer, picks: [], sentAt: 0, forRef: inv.ref };
+    state.answer = sameInvite ? prev.answer : { name: lastName, email: lastEmail, picks: [], sentAt: 0, forRef: inv.ref };
     if (inv.wn && (!sameInvite || !state.answer.name)) state.answer.name = inv.wn;
     save();
     attPicker.forget();
     $("att-link").value = "";
     hideBanner();
     showView("attend");
+  }
+
+  /** Put one of the saved invites on screen. */
+  function showInvite(id) {
+    syncActiveInvite();
+    const e = state.invites.find((x) => x.invite.id === id);
+    if (!e) return;
+    preview = null;
+    state.invite = e.invite;
+    state.answer = e.answer;
+    state.view = "attend";
+    store();
+    attPicker.forget();
+    $("att-link").value = "";
+    hideBanner();
+    showView("attend");
+    scrollTo(0, 0);
+  }
+  /** Take an invite off the list (opening its link again brings it back). */
+  function dismissInvite(id) {
+    syncActiveInvite();
+    state.invites = state.invites.filter((x) => x.invite.id !== id);
+    if (state.invite && state.invite.id === id) {
+      state.invite = null;
+      state.answer = { ...freshState().answer, name: state.answer.name, email: state.answer.email };
+      state.view = "organize";
+    }
+    store();
+    showView(currentView());
   }
 
   function startPreview() {
@@ -1723,10 +1803,14 @@
   function reopenOwnAnswer(h) {
     let r;
     try { r = parseResponse(h); } catch (_) { return false; }
-    const inv = state.invite;
-    if (!inv || !r.planId || r.planId !== inv.id || r.planId === state.plan.id) return false;
+    const entry = state.invites.find((e) => e.invite.id === r.planId) || (state.invite && state.invite.id === r.planId ? { invite: state.invite, answer: state.answer } : null);
+    if (!entry || !r.planId || r.planId === state.plan.id) return false;
+    const inv = entry.invite;
     if (r.w && inv.w && r.w !== inv.w) return false;
     preview = null;
+    syncActiveInvite();
+    state.invite = inv;
+    state.answer = entry.answer;
     state.view = "attend";
     if (!state.answer.name) state.answer.name = r.name;
     save();
@@ -1908,7 +1992,7 @@
     $("load-demo").addEventListener("click", loadDemo);
     const startOver = () => {
       if (!confirm("Remove everyone, their answers and your picks, and start a new plan?")) return;
-      const keep = { me: state.me, drive: state.drive }; // a new plan gets a new sheet
+      const keep = { me: state.me, drive: state.drive, invites: state.invites, invite: null }; // a new plan gets a new sheet; invites stay
       state = { ...freshState(), ...keep };
       sheetDirty = false;
       store();
@@ -1952,14 +2036,7 @@
     };
     $("organize-own").addEventListener("click", toOwnPlan);
     $("back-to-plan").addEventListener("click", toOwnPlan);
-    $("open-other-invite").addEventListener("click", () => {
-      if (!state.invite) return;
-      state.view = "attend";
-      save();
-      attPicker.forget();
-      hideBanner();
-      showView("attend");
-    });
+
 
     window.addEventListener("hashchange", handleHash);
     // Opened without a link (from the home screen, say): an organizer lands on their own plan,
@@ -2243,7 +2320,10 @@
     planStatus.set(inv.id, "loading");
     fetch(`${statusApi()}?plan=${encodeURIComponent(inv.id)}`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { planStatus.set(inv.id, d && d.status ? d : null); if (currentView() === "attend") renderAttend(); })
+      .then((d) => {
+        planStatus.set(inv.id, d && d.status ? d : null);
+        if (d && d.status === "cancelled") { if (currentView() === "attend") renderAttend(); renderSwitchBars(currentView()); }
+      })
       .catch(() => planStatus.set(inv.id, null)); // can't tell: let them answer
   }
 

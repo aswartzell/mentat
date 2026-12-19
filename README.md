@@ -71,6 +71,15 @@ only Mentat's own pages, caches each lookup for 6 hours and caps live searches a
 230 a month (the free SerpApi plan has 250). Google usually lists about a week ahead, so this
 suits "this weekend" outings. `showtimesApi` in `config.js` points at the proxy.
 
+### Your invites
+
+Every summons opened on a device is kept in a list, each with its own answer, so someone invited
+to several plans (and organizing their own) can move between them. "Your invites" sits at the top of
+your plan; an invite shows "Your other invites" under it. Each row says who it's from and whether you
+answered, or that it was cancelled; **Answer** / **Change** opens it and **×** removes it (opening its
+link again brings it back, answer and all). Invites drop off a week after their dates end. Everything
+stays in the browser: no account, nothing stored on a server.
+
 ### Short links
 
 Invites and replies used to carry everything in the link after `#`, which made them hundreds of
