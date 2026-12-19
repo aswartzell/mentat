@@ -21,7 +21,7 @@ get a single screen.
 1. **The Gathering.** Set the plan: title, start date, how far ahead to look, which days of
    the week (Saturday and Sunday by default), how long you'll play (4 hours by default) and the
    start times, either **fixed blocks** (9am, 10am, 11am and 12pm by default, which
-   makes 9–1, 10–2, 11–3 and 12–4) or **any time in a range**. Fill in your name, mobile number and
+   makes 9–1, 10–2, 11–3 and 12–4), **any time in a range**, or **movie showtimes** (see below). Fill in your name, mobile number and
    Google email under **You**: invites carry them so answers come straight back to you. Then tap
    the blocks *you* could play (optionally **Check my Google Calendar** grays out clashes).
 2. **The Summoned.** A response tracker. Add everyone you're expecting with their mobile from
@@ -53,6 +53,22 @@ their reply link. No account, phone number or email needed. Optionally:
 
 Anything they don't tap counts as busy. Plans, people and answers are saved in your browser's
 `localStorage`; nothing is sent to a server.
+
+### Movie showtimes
+
+Pick **Movie showtimes** under Start times, type the film and a ZIP code or town, and tap
+**Find showtimes**. Mentat lists the theaters showing it (the three nearest are ticked) and
+the real showings become the blocks to tap, one row per theater, with IMAX and other formats
+marked. The days-of-the-week buttons still filter them, and **Film + trailers** (2.5 hours by
+default) sets how long each showing counts as busy. Friends see the same theaters and times in
+their invite, Projections ranks showings with the theater under each, and **Add to Google
+Calendar** fills in the theater's address.
+
+Showtimes come from Google's movie results through [SerpApi](https://serpapi.com), by way of a
+small proxy (`api/mentat.php` in the aswartzell.net repo) that holds the SerpApi key, answers
+only Mentat's own pages, caches each lookup for 6 hours and caps live searches at 20 a day and
+230 a month (the free SerpApi plan has 250). Google usually lists about a week ahead, so this
+suits "this weekend" outings. `showtimesApi` in `config.js` points at the proxy.
 
 ### Optional: a copy in Google Sheets
 

@@ -128,6 +128,7 @@
     id: newId(""), title: "", startDate: todayIn(browserTz), days: 28, workStart: "12:00", workEnd: "23:00",
     duration: 240, step: 30, tz: browserTz, daysOfWeek: [6, 0],
     startMode: "blocks", blocks: [540, 600, 660, 720],
+    movie: null, // "movie" mode: { film, near, at, theaters: [{name, address, distance}], shows: [{date, time, theater, type}], sel: [theater indices] }
   });
   const freshState = () => ({
     view: "organize", plan: defaultPlan(), people: [], me: {}, myPicks: [],
@@ -180,6 +181,10 @@
   }
 
   function planWindow(plan) {
+    if (plan.startMode === "movie") {
+      const dates = movieShows(plan, true).map((x) => x.date).sort();
+      if (dates.length) return { start: zonedToUtc(dates[0], 0, plan.tz), end: zonedToUtc(addDays(dates[dates.length - 1], 1), 0, plan.tz) };
+    }
     return {
       start: zonedToUtc(plan.startDate, 0, plan.tz),
       end: zonedToUtc(addDays(plan.startDate, plan.days), 0, plan.tz),
@@ -187,12 +192,14 @@
   }
   /** Fingerprint of everything that decides which blocks exist; answers to an older plan are flagged. */
   function planSig(p) {
-    const s = [p.startDate, p.days, p.tz, [...p.daysOfWeek].sort().join(""), p.duration, p.startMode, p.blocks.join("."), p.workStart, p.workEnd].join("|");
+    const movie = p.startMode === "movie" ? movieShows(p, true).map((x) => `${x.date}.${x.time}.${p.movie.theaters[x.theater]?.name}`).join(",") : "";
+    const s = [p.startDate, p.days, p.tz, [...p.daysOfWeek].sort().join(""), p.duration, p.startMode, p.blocks.join("."), p.workStart, p.workEnd, movie].join("|");
     let h = 0;
     for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
     return (h >>> 0).toString(36);
   }
   function visibleDays(plan) {
+    if (plan.startMode === "movie") return [...new Set(movieShows(plan).map((x) => x.date))].sort();
     const days = [];
     for (let i = 0; i < plan.days; i++) {
       const d = addDays(plan.startDate, i);
@@ -208,11 +215,30 @@
     return out;
   }
   const slotKey = (d, m) => `${d}|${m}`;
+  /** Movie mode: the showings at the chosen theaters (on the chosen days of the week unless allDays). */
+  function movieShows(plan, allDays) {
+    const mv = plan.movie;
+    if (!mv) return [];
+    const sel = new Set(mv.sel || []);
+    return (mv.shows || []).filter((x) => sel.has(x.theater) && (allDays || plan.daysOfWeek.includes(dayOfWeek(x.date))));
+  }
+  /** Every block people can tap, in order: { d, key, a, b } in minutes, plus theater and type for showings. */
+  function planSlots(plan) {
+    if (plan.startMode === "movie") {
+      return movieShows(plan).map((x) => ({ d: x.date, key: `${x.date}|${x.time}|${x.theater}|${x.type}`, a: x.time, b: x.time + plan.duration, theater: x.theater, type: x.type }));
+    }
+    const out = [];
+    for (const d of visibleDays(plan)) for (const [a, b] of manualSlots(plan)) out.push({ d, key: slotKey(d, a), a, b });
+    return out;
+  }
+  const theaterName = (plan, i) => plan.movie?.theaters[i]?.name || "";
+  /** "7pm" or "7pm IMAX": a showing's start and any special format. */
+  const showLabel = (x) => `${fmtMin(x.a)}${x.type && x.type !== "Standard" ? " " + x.type : ""}`;
   /** Picks → busy intervals: everything not marked free counts as busy. */
   function picksToBusy(plan, picks) {
     const { start, end } = planWindow(plan);
     const valid = new Map();
-    for (const d of visibleDays(plan)) for (const [a, b] of manualSlots(plan)) valid.set(slotKey(d, a), [zonedToUtc(d, a, plan.tz), zonedToUtc(d, b, plan.tz)]);
+    for (const x of planSlots(plan)) valid.set(x.key, [zonedToUtc(x.d, x.a, plan.tz), zonedToUtc(x.d, x.b, plan.tz)]);
     const keys = (picks || []).filter((k) => valid.has(k));
     const free = mergeIntervals(keys.map((k) => valid.get(k)).map(([a, b]) => [Math.max(start, a), Math.min(end, b)]));
     const busy = [];
@@ -471,14 +497,13 @@
     const people = counted();
     const names = (list) => list.map((p) => p.label).join(", ");
     const stamp = (t) => (t ? fmt(t, tz, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
-    const slots = [];
-    for (const d of visibleDays(plan)) {
-      for (const m of candidateStarts()) slots.push({ d, m, a: zonedToUtc(d, m, tz), b: zonedToUtc(d, m + plan.duration, tz) });
-    }
+    const movie = plan.startMode === "movie";
+    const where = (c) => (movie ? [`${theaterName(plan, c.theater)}${c.type && c.type !== "Standard" ? ` (${c.type})` : ""}`] : []);
+    const slots = candidates(plan).map((x) => ({ ...x, a: zonedToUtc(x.d, x.m, tz), b: zonedToUtc(x.d, x.m + plan.duration, tz) }));
     const freeCount = (a) => (a ? slots.filter((x) => freeIn(a, x.a, x.b) === true).length : "");
 
-    const best = [["Rank", "When", "Free", "Of", "Who's free", "Busy", "Unknown"]];
-    bestTimes(people).forEach((c, i) => best.push([i + 1, fmtRange(c.a, c.b, tz), c.free.length, c.total, names(c.free), names(c.busy), names(c.unknown)]));
+    const best = [["Rank", "When", ...(movie ? ["Where"] : []), "Free", "Of", "Who's free", "Busy", "Unknown"]];
+    bestTimes(people).forEach((c, i) => best.push([i + 1, fmtRange(c.a, c.b, tz), ...where(c), c.free.length, c.total, names(c.free), names(c.busy), names(c.unknown)]));
     if (best.length === 1) best.push(["", people.length ? "No common hour yet" : "No answers yet"]);
 
     const responses = [["Name", "Status", "Answered", "Invited", "Mobile", "Calendar email", "Blocks free", "Counted"]];
@@ -492,17 +517,17 @@
       responses.push([p.name, status, stamp(a?.at), stamp(p.invitedAt), p.phone || "", p.calEmail || "", freeCount(a), p.enabled !== false && a ? "Yes" : "No"]);
     }
 
-    const grid = [["Day", "Date", "Start", "End", "Free", "Of", ...people.map((p) => p.label)]];
+    const grid = [["Day", "Date", "Start", "End", ...(movie ? ["Where"] : []), "Free", "Of", ...people.map((p) => p.label)]];
     for (const x of slots) {
       const r = evaluate(x.a, x.b, people);
       const marks = people.map((p) => { const f = freeIn(p, x.a, x.b); return f === null ? "?" : f ? "Free" : "Busy"; });
-      grid.push([DAY_NAMES[dayOfWeek(x.d)], x.d, fmtMin(x.m), fmtMin(x.m + plan.duration), r.free.length, r.total, ...marks]);
+      grid.push([DAY_NAMES[dayOfWeek(x.d)], x.d, fmtMin(x.m), fmtMin(x.m + plan.duration), ...where(x), r.free.length, r.total, ...marks]);
     }
 
     const info = [
       ["Plan", planTitle(plan)],
       ["When", describePlan(plan)],
-      ["Start times", plan.startMode === "any" ? `Any time from ${fmtMin(hhmmToMin(plan.workStart))} to ${fmtMin(hhmmToMin(plan.workEnd))}` : plan.blocks.map(fmtMin).join(", ")],
+      ["Start times", movie ? `Showtimes for ${plan.movie?.film || "the film"} at ${(plan.movie?.sel || []).map((i) => theaterName(plan, i)).join(", ")}` : plan.startMode === "any" ? `Any time from ${fmtMin(hhmmToMin(plan.workStart))} to ${fmtMin(hhmmToMin(plan.workEnd))}` : plan.blocks.map(fmtMin).join(", ")],
       ["Time zone", tz.replace(/_/g, " ")],
       ["Organizer", state.me.name || ""],
       ["Answered", `${state.people.filter(answered).length} of ${state.people.length}`],
@@ -556,7 +581,7 @@
       box.replaceChildren();
       if (!plan) return;
       const sel = new Set(o.picks());
-      const tz = plan.tz, blocks = plan.startMode !== "any", now = Date.now();
+      const tz = plan.tz, blocks = plan.startMode === "blocks", movie = plan.startMode === "movie", now = Date.now();
       let clashes = 0;
       const open = []; // every block that can be picked (upcoming, not clashing)
       const all = el("button", "btn mini select-all");
@@ -574,45 +599,65 @@
         o.setPicks([...cur]);
         render();
       });
-      for (const d of visibleDays(plan)) {
-        const slots = manualSlots(plan).filter(([a]) => zonedToUtc(d, a, tz) > now);
-        if (!slots.length) continue;
+      const byDay = new Map();
+      for (const x of planSlots(plan)) {
+        if (zonedToUtc(x.d, x.a, tz) <= now) continue;
+        if (!byDay.has(x.d)) byDay.set(x.d, []);
+        byDay.get(x.d).push(x);
+      }
+      for (const [d, daySlots] of byDay) {
         const row = el("div", "manual-day");
         const label = el("div", "manual-label");
         label.textContent = fmt(zonedToUtc(d, 720, tz), tz, { weekday: "long", month: "short", day: "numeric" });
-        const chips = el("div", "chips");
-        for (const [a, b] of slots) {
-          const key = slotKey(d, a);
-          const chip = el("button", "chip" + (sel.has(key) ? " on" : ""));
-          chip.type = "button";
-          chip.textContent = blocks ? `${fmtMin(a)}–${fmtMin(b)}` : fmtMin(a);
-          if (clash(zonedToUtc(d, a, tz), zonedToUtc(d, b, tz))) {
-            chip.disabled = true;
-            chip.classList.add("conflict");
-            chip.title = "Clashes with your Google Calendar";
-            chip.setAttribute("aria-label", `${chip.textContent}, clashes with your calendar`);
-            clashes++;
-            chips.append(chip);
-            continue;
-          }
-          open.push(key);
-          chip.setAttribute("aria-pressed", String(sel.has(key)));
-          chip.addEventListener("click", () => {
-            const set = new Set(o.picks());
-            if (set.has(key)) set.delete(key); else set.add(key);
-            o.setPicks([...set]);
-            chip.classList.toggle("on", set.has(key));
-            chip.setAttribute("aria-pressed", String(set.has(key)));
-            syncAll();
-          });
-          chips.append(chip);
+        row.append(label);
+        // Movie mode: one line of showings per theater; otherwise one line for the day.
+        const groups = new Map();
+        for (const x of daySlots) {
+          const g = movie ? x.theater : 0;
+          if (!groups.has(g)) groups.set(g, []);
+          groups.get(g).push(x);
         }
-        row.append(label, chips);
+        for (const [g, slots] of [...groups].sort((p, q) => p[0] - q[0])) {
+          if (movie) {
+            const t = el("div", "theater-label");
+            t.textContent = theaterName(plan, g);
+            row.append(t);
+          }
+          const chips = el("div", "chips");
+          for (const x of slots) {
+            const { key, a, b } = x;
+            const chip = el("button", "chip" + (sel.has(key) ? " on" : ""));
+            chip.type = "button";
+            chip.textContent = movie ? showLabel(x) : blocks ? `${fmtMin(a)}–${fmtMin(b)}` : fmtMin(a);
+            if (movie) chip.title = `${theaterName(plan, g)}, ${fmtMin(a)}–${fmtMin(b)}`;
+            if (clash(zonedToUtc(d, a, tz), zonedToUtc(d, b, tz))) {
+              chip.disabled = true;
+              chip.classList.add("conflict");
+              chip.title = "Clashes with your Google Calendar";
+              chip.setAttribute("aria-label", `${chip.textContent}, clashes with your calendar`);
+              clashes++;
+              chips.append(chip);
+              continue;
+            }
+            open.push(key);
+            chip.setAttribute("aria-pressed", String(sel.has(key)));
+            chip.addEventListener("click", () => {
+              const set = new Set(o.picks());
+              if (set.has(key)) set.delete(key); else set.add(key);
+              o.setPicks([...set]);
+              chip.classList.toggle("on", set.has(key));
+              chip.setAttribute("aria-pressed", String(set.has(key)));
+              syncAll();
+            });
+            chips.append(chip);
+          }
+          row.append(chips);
+        }
         box.append(row);
       }
       if (!box.children.length) {
         const p = el("p", "hint");
-        p.textContent = "No upcoming days in this plan.";
+        p.textContent = movie ? (plan.movie ? "No upcoming showings at the chosen theaters on these days." : "Find showtimes above, then tap the showings you could make.") : "No upcoming days in this plan.";
         box.append(p);
       } else if (open.length) {
         const bar = el("div", "pick-bar");
@@ -640,11 +685,10 @@
         if (!c || (c.errors && c.errors.length)) throw new Error("Google didn't return your calendar's free/busy. Try again, or just tap your blocks.");
         busy = { cover: [start, end], busy: mergeIntervals(c.busy.map((x) => [Date.parse(x.start), Date.parse(x.end)])) };
         // Drop any picks that turn out to clash.
-        const slots = manualSlots(plan);
+        const slots = new Map(planSlots(plan).map((x) => [x.key, x]));
         o.setPicks(o.picks().filter((k) => {
-          const [d, m] = k.split("|");
-          const s = slots.find(([a]) => a === Number(m));
-          return !s || !clash(zonedToUtc(d, s[0], plan.tz), zonedToUtc(d, s[1], plan.tz));
+          const x = slots.get(k);
+          return !x || !clash(zonedToUtc(x.d, x.a, plan.tz), zonedToUtc(x.d, x.b, plan.tz));
         }));
       } catch (e) {
         if (quiet !== true && !quietErr(e)) showBanner(e.message, "error");
@@ -756,13 +800,50 @@
     const p = state.plan;
     const x = {
       t: p.title, s: p.startDate, n: p.days, a: p.workStart, b: p.workEnd, d: p.duration, g: p.step, z: p.tz,
-      k: p.daysOfWeek.reduce((m, d) => m | (1 << d), 0), m: p.startMode === "any" ? "a" : "b", x: p.blocks,
+      k: p.daysOfWeek.reduce((m, d) => m | (1 << d), 0), m: p.startMode === "any" ? "a" : p.startMode === "movie" ? "v" : "b", x: p.blocks,
       i: `${p.id}.${planSig(p)}`, f: state.me.name || "",
     };
+    if (p.startMode === "movie" && p.movie) x.v = moviePayload(p.movie);
     if (state.me.email) x.oe = state.me.email;
     if (state.me.phone) x.op = state.me.phone;
     if (person) { x.w = person.id; x.wn = person.name; }
     return x;
+  }
+  /** The chosen theaters and their showings, packed small: "yyyymmdd:time36.theater[.type],…;…". */
+  function moviePayload(mv) {
+    const idx = new Map((mv.sel || []).map((ti, i) => [ti, i]));
+    const types = ["Standard"], byDate = new Map();
+    for (const x of mv.shows) {
+      if (!idx.has(x.theater)) continue;
+      let ty = types.indexOf(x.type);
+      if (ty < 0) ty = types.push(x.type) - 1;
+      const k = x.date.replace(/-/g, "");
+      if (!byDate.has(k)) byDate.set(k, []);
+      byDate.get(k).push(`${x.time.toString(36)}.${idx.get(x.theater)}${ty ? "." + ty : ""}`);
+    }
+    return {
+      f: mv.film, y: types,
+      t: (mv.sel || []).map((ti) => [mv.theaters[ti].name, mv.theaters[ti].address || ""]),
+      s: [...byDate].map(([d, l]) => `${d}:${l.join(",")}`).join(";"),
+    };
+  }
+  function movieFromPayload(v) {
+    if (!v || typeof v !== "object") return null;
+    const theaters = (Array.isArray(v.t) ? v.t : []).slice(0, 20).map((t) => ({ name: String((t && t[0]) || "Theater").slice(0, 100), address: String((t && t[1]) || "").slice(0, 200), distance: "" }));
+    const types = (Array.isArray(v.y) ? v.y : []).slice(0, 20).map((t) => String(t).slice(0, 40));
+    const shows = [];
+    for (const part of String(v.s || "").split(";")) {
+      const [ds, list] = part.split(":");
+      if (!/^\d{8}$/.test(ds || "") || !list) continue;
+      const date = `${ds.slice(0, 4)}-${ds.slice(4, 6)}-${ds.slice(6)}`;
+      for (const item of list.split(",")) {
+        const [m36, ti, ty] = item.split(".");
+        const time = parseInt(m36, 36), t = Number(ti);
+        if (!(time >= 0 && time < 1440) || !theaters[t] || shows.length >= 1000) continue;
+        shows.push({ date, time, theater: t, type: types[Number(ty) || 0] || "Standard" });
+      }
+    }
+    return { film: String(v.f || "").slice(0, 100), near: "", at: 0, theaters, shows, sel: theaters.map((_, i) => i) };
   }
   const inviteLink = (person) => `${baseUrl()}#p=${b64e(planPayload(person))}`;
 
@@ -774,7 +855,8 @@
       duration: Number(x.d) || 240, step: Number(x.g) || 30, tz: isValidTz(x.z) ? x.z : browserTz,
       daysOfWeek: Number.isInteger(x.k) && x.k > 0 ? [0, 1, 2, 3, 4, 5, 6].filter((d) => x.k & (1 << d))
         : x.w === true || x.w === false ? (x.w ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6]) : [6, 0],
-      startMode: x.m === "a" ? "any" : "blocks",
+      startMode: x.m === "a" ? "any" : x.m === "v" ? "movie" : "blocks",
+      movie: x.m === "v" ? movieFromPayload(x.v) : null,
       blocks: Array.isArray(x.x) && x.x.length ? x.x.map(Number).filter((n) => n >= 0 && n < 1440).slice(0, 24) : defaultPlan().blocks,
       id: String(x.i || "").split(".")[0], ref: String(x.i || "").slice(0, 40),
       from: String(x.f || "").slice(0, 80), fromEmail: String(x.oe || "").slice(0, 200), fromPhone: normalizePhone(x.op),
@@ -874,9 +956,22 @@
     for (let m = hhmmToMin(workStart); m + duration <= hhmmToMin(workEnd); m += step) out.push(m);
     return out;
   }
-  /** Rows the grid shows: the block span, or the chosen range. */
+  /** Every start the mentat weighs: { d, m } plus theater and type for showings. */
+  function candidates(plan) {
+    if (plan.startMode === "movie") return planSlots(plan).map((x) => ({ d: x.d, m: x.a, theater: x.theater, type: x.type }));
+    const out = [];
+    for (const d of visibleDays(plan)) for (const m of candidateStarts()) out.push({ d, m });
+    return out;
+  }
+  /** Rows the grid shows: the block span, the showings' span, or the chosen range. */
   function hourRange() {
     const p = state.plan;
+    if (p.startMode === "movie") {
+      const slots = planSlots(p);
+      if (!slots.length) return [hhmmToMin(p.workStart), hhmmToMin(p.workEnd)];
+      const lo = Math.min(...slots.map((x) => x.a)), hi = Math.max(...slots.map((x) => x.b));
+      return [Math.floor(lo / 60) * 60, Math.ceil(hi / p.step) * p.step];
+    }
     if (p.startMode !== "any" && p.blocks.length) return [Math.min(...p.blocks), Math.max(...p.blocks) + p.duration];
     return [hhmmToMin(p.workStart), hhmmToMin(p.workEnd)];
   }
@@ -885,21 +980,19 @@
     const { duration, tz } = state.plan;
     const now = Date.now();
     const cands = [];
-    const starts = candidateStarts();
-    for (const d of visibleDays(state.plan)) {
-      for (const m of starts) {
-        const a = zonedToUtc(d, m, tz), b = zonedToUtc(d, m + duration, tz);
-        if (a < now) continue;
-        const r = evaluate(a, b, people);
-        if (r.total === 0 || r.free.length === 0) continue;
-        cands.push({ a, b, ...r });
-      }
+    for (const { d, m, theater, type } of candidates(state.plan)) {
+      const a = zonedToUtc(d, m, tz), b = zonedToUtc(d, m + duration, tz);
+      if (a < now) continue;
+      const r = evaluate(a, b, people);
+      if (r.total === 0 || r.free.length === 0) continue;
+      cands.push({ a, b, theater, type, ...r });
     }
-    cands.sort((x, y) => (y.free.length / y.total) - (x.free.length / x.total) || y.free.length - x.free.length || x.a - y.a);
+    cands.sort((x, y) => (y.free.length / y.total) - (x.free.length / x.total) || y.free.length - x.free.length || x.a - y.a || (x.theater || 0) - (y.theater || 0));
     const picked = [];
     for (const c of cands) {
       if (picked.length >= 12) break;
-      if (picked.some((p) => c.a < p.b && c.b > p.a)) continue;
+      // Overlapping times are alternatives, so list one; showings at different theaters are kept apart.
+      if (picked.some((p) => c.a < p.b && c.b > p.a && p.theater === c.theater)) continue;
       picked.push(c);
     }
     return picked;
@@ -963,6 +1056,9 @@
     $("blocks").value = p.blocks.map(fmtMin).join(", ");
     renderBlocksUi();
     $("timezone").value = p.tz;
+    $("title").placeholder = p.startMode === "movie" && p.movie?.film ? p.movie.film : DEFAULT_TITLE;
+    $("movie-film").value = p.movie?.film || $("movie-film").value;
+    $("movie-near").value = p.movie?.near || $("movie-near").value;
     renderDow();
     $("org-name").value = state.me.name || "";
     $("org-phone").value = state.me.phone || "";
@@ -1144,15 +1240,16 @@
     return false;
   }
   const summonsFrom = () => state.me.name ? `${state.me.name} summons you` : "You're summoned";
-  const planTitle = (p) => p.title || DEFAULT_TITLE;
+  const tapWhat = (p) => (p.startMode === "movie" ? "Tap the showings you could make" : "Tap the blocks you could play");
+  const planTitle = (p) => p.title || (p.startMode === "movie" && p.movie?.film) || DEFAULT_TITLE;
 
   function sendPersonalInvite(p) {
     if (!orgPhoneOk()) return;
     const link = inviteLink(p);
     const nudge = p.invitedAt && !answered(p);
     const body = nudge
-      ? `${p.name}, still need your times for ${planTitle(state.plan)}. Tap the blocks you could play and hit Send: ${link}`
-      : `${p.name}, ${summonsFrom().replace(/^You're/, "you're")} to ${planTitle(state.plan)}! Tap the blocks you could play and hit Send: ${link}`;
+      ? `${p.name}, still need your times for ${planTitle(state.plan)}. ${tapWhat(state.plan)} and hit Send: ${link}`
+      : `${p.name}, ${summonsFrom().replace(/^You're/, "you're")} to ${planTitle(state.plan)}! ${tapWhat(state.plan)} and hit Send: ${link}`;
     p.invitedAt = Date.now();
     save();
     renderAll();
@@ -1163,7 +1260,7 @@
     if (!orgPhoneOk()) return;
     const waiting = waitingPeople();
     const phones = [...new Set(waiting.map((p) => p.phone).filter(Boolean))];
-    const body = `${summonsFrom()} to ${planTitle(state.plan)}! Tap the blocks you could play and hit Send: ${inviteLink()}`;
+    const body = `${summonsFrom()} to ${planTitle(state.plan)}! ${tapWhat(state.plan)} and hit Send: ${inviteLink()}`;
     const now = Date.now();
     waiting.forEach((p) => { if (p.phone || !phones.length) p.invitedAt = now; });
     save();
@@ -1242,6 +1339,11 @@
       const li = el("li");
       const when = el("div", "when");
       when.textContent = fmtRange(c.a, c.b, tz);
+      if (c.theater !== undefined) {
+        const w = el("div", "where");
+        w.textContent = `${theaterName(state.plan, c.theater)}${c.type && c.type !== "Standard" ? ` · ${c.type}` : ""}`;
+        when.append(w);
+      }
       const score = el("div", "score");
       score.textContent = c.free.length === c.total
         ? `All ${c.total} can gather`
@@ -1284,6 +1386,11 @@
       action: "TEMPLATE", text: planTitle(state.plan), dates: `${z(c.a)}/${z(c.b)}`,
       details: "Computed by Mentat", ctz: state.plan.tz,
     });
+    if (c.theater !== undefined) {
+      const t = state.plan.movie?.theaters[c.theater];
+      if (t) q.set("location", t.address ? `${t.name}, ${t.address}` : t.name);
+      q.set("details", `${state.plan.movie.film}${c.type && c.type !== "Standard" ? ` (${c.type})` : ""} at ${t?.name || "the theater"}. Computed by Mentat`);
+    }
     if (guests.length) q.set("add", guests.join(","));
     return `https://calendar.google.com/calendar/render?${q}`;
   }
@@ -1301,6 +1408,11 @@
       ? `${fmt(zonedToUtc(vis[0], 720, p.tz), p.tz, { month: "short", day: "numeric" })} – ${fmt(zonedToUtc(vis[vis.length - 1], 720, p.tz), p.tz, { month: "short", day: "numeric" })}`
       : "";
     const hrs = p.duration % 60 ? `${p.duration} min` : `${p.duration / 60}-hour`;
+    if (p.startMode === "movie") {
+      const where = (p.movie?.sel || []).map((i) => theaterName(p, i)).filter(Boolean);
+      const at = where.length > 2 ? `${where.length} theaters` : where.join(" or ");
+      return `${dows.length === 7 ? "Showtimes" : days}${range ? `, ${range}` : ""}${at ? ` at ${at}` : ""}${p.tz !== browserTz ? ` · times in ${p.tz.replace(/_/g, " ")}` : ""}`;
+    }
     return `${days}${range ? `, ${range}` : ""} · ${hrs} sessions${p.tz !== browserTz ? ` · times in ${p.tz.replace(/_/g, " ")}` : ""}`;
   }
 
@@ -1311,6 +1423,7 @@
     $("att-from").textContent = inv.from || "a friend";
     $("att-title").textContent = planTitle(inv);
     $("att-when").textContent = describePlan(inv);
+    $("att-pick-hint").textContent = inv.startMode === "movie" ? "Tap every showing you could make:" : "Tap every block you could play:";
     $("att-name").value = answer.name || "";
     $("att-email").value = answer.email || "";
     $("att-send").textContent = inv.from ? `Send to ${inv.from}` : "Send";
@@ -1330,7 +1443,7 @@
     if (!name) { showBanner(`Add your name so ${inv.from || "the organizer"} knows who's answering.`, "error"); $("att-name").focus(); return; }
     answer.name = name;
     const n = picksToBusy(inv, answer.picks).n;
-    if (!n) { showBanner("Tap at least one block you could play.", "error"); return; }
+    if (!n) { showBanner(inv.startMode === "movie" ? "Tap at least one showing you could make." : "Tap at least one block you could play.", "error"); return; }
     const link = responseLink(inv, answer);
     $("att-link").value = link;
     if (preview) { showBanner(`Preview: this would open Messages to ${inv.from || "you"} with ${n} block${n === 1 ? "" : "s"} and the reply link. Nothing was sent.`); return; }
@@ -1338,7 +1451,8 @@
     save();
     renderAttend();
     if (!inv.fromPhone) $("att-copy-way").open = true;
-    openSms(smsHref(inv.fromPhone ? [inv.fromPhone] : [], `${name} here: I can play ${planTitle(inv)} in ${n} of the blocks. Tap to add my answer to Mentat: ${link}`));
+    const can = inv.startMode === "movie" ? `I can make ${n} of the showings for ${planTitle(inv)}` : `I can play ${planTitle(inv)} in ${n} of the blocks`;
+    openSms(smsHref(inv.fromPhone ? [inv.fromPhone] : [], `${name} here: ${can}. Tap to add my answer to Mentat: ${link}`));
   }
 
   /* Share my calendar instead */
@@ -1441,7 +1555,7 @@
       const p = { id: newId("p"), name, phone: `+1555555010${i + 1}`, calEmail: "", enabled: true, invitedAt: Date.now() - (i + 1) * 3600000, resp: null, cal: null, demo: true };
       if (i < 3) { // three have answered by hand; two are still waiting
         const picks = [];
-        for (const d of visibleDays(plan)) for (const [a] of manualSlots(plan)) if (rand() < 0.45) picks.push(slotKey(d, a));
+        for (const x of planSlots(plan)) if (rand() < 0.45) picks.push(x.key);
         const { busy } = picksToBusy(plan, picks);
         p.resp = { busy, cover: [start, end], at: Date.now() - i * 1800000, manual: true, sig: planSig(plan) };
       }
@@ -1478,7 +1592,10 @@
     p.workEnd = $("work-end").value || "23:00";
     p.duration = Number($("duration").value);
     p.step = Number($("step").value);
+    const wasMovie = p.startMode === "movie";
     p.startMode = $("start-mode").value;
+    if (p.startMode === "movie" && !wasMovie && p.duration > 180) { p.duration = 150; $("duration").value = "150"; } // a film, not a game night
+    if (p.startMode === "movie") syncMovieDates(p);
     const parsed = parseBlocks($("blocks").value);
     if (parsed.length) p.blocks = parsed;
     $("blocks").value = p.blocks.map(fmtMin).join(", ");
@@ -1638,6 +1755,10 @@
     $("org-phone").addEventListener("change", () => { $("org-phone").value = normalizePhone($("org-phone").value); saveMe(); });
     $("phone-from-google").addEventListener("click", fillPhoneFromGoogle);
     $("org-cal-check").addEventListener("click", () => orgPicker.check());
+    $("movie-find").addEventListener("click", findShowtimes);
+    for (const id of ["movie-film", "movie-near"]) {
+      $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); findShowtimes(); } });
+    }
     $("to-summoned").addEventListener("click", () => setTab("summoned"));
 
     // Organizer: tabs
@@ -1768,7 +1889,8 @@
     return [...new Set(state.people.filter((p) => p.enabled !== false && p.phone).map((p) => p.phone))];
   }
   function slotMessage(c) {
-    const range = fmtRange(c.a, c.b, state.plan.tz);
+    let range = fmtRange(c.a, c.b, state.plan.tz);
+    if (c.theater !== undefined) range += ` at ${theaterName(state.plan, c.theater)}${c.type && c.type !== "Standard" ? ` (${c.type})` : ""}`;
     const who = c.free.length === c.total ? "Everyone's free." : `Free: ${c.free.map((p) => p.label.replace(/ \(you\)$/, "")).join(", ")}.`;
     return `The mentat has computed: ${planTitle(state.plan)}, ${range}. ${who} Who's in?`;
   }
@@ -1857,10 +1979,98 @@
   }
   function renderBlocksUi() {
     const p = state.plan;
-    const blocks = p.startMode !== "any";
-    $("blocks-row").hidden = !blocks;
-    $("hours-row").hidden = blocks;
+    const mode = p.startMode;
+    $("blocks-row").hidden = mode !== "blocks";
+    $("hours-row").hidden = mode !== "any";
+    $("movie-row").hidden = mode !== "movie";
+    $("dates-row").hidden = mode === "movie";
+    $("duration-label").textContent = mode === "movie" ? "Film + trailers" : "How long you'll play";
+    renderMovie();
+    $("org-pick-hint").textContent = tapWhat(p);
     $("blocks-preview").textContent = p.blocks.map((m) => `${fmtMin(m)}–${fmtMin(m + p.duration)}`).join(" · ");
+  }
+
+  /* ---------------- Movie showtimes ---------------- */
+
+  const showtimesApi = () => (window.MENTAT_CONFIG || {}).showtimesApi || "https://aswartzell.net/api/mentat.php";
+  /** Keep the plan's dates in step with its showings, so links and sheets describe the same days. */
+  function syncMovieDates(p) {
+    const dates = movieShows(p, true).map((x) => x.date).sort();
+    if (!dates.length) return;
+    p.startDate = dates[0];
+    const span = Math.round((Date.parse(dates[dates.length - 1]) - Date.parse(dates[0])) / 86400000) + 1;
+    p.days = clamp(span, 1, 90);
+  }
+
+  async function findShowtimes() {
+    const film = $("movie-film").value.trim(), near = $("movie-near").value.trim();
+    if (!film) { showBanner("Type the film you want to see.", "error"); $("movie-film").focus(); return; }
+    if (!near) { showBanner("Add a ZIP code or town to look near.", "error"); $("movie-near").focus(); return; }
+    const btn = $("movie-find"), status = $("movie-status");
+    btn.disabled = true;
+    status.textContent = `Looking up showtimes for ${film} near ${near}…`;
+    try {
+      let res;
+      try { res = await fetch(`${showtimesApi()}?${new URLSearchParams({ film, near })}`); } catch (_) {
+        throw new Error("Couldn't reach the showtimes service. Check your connection and try again.");
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `The showtimes lookup failed (${res.status}).`);
+      const theaters = (data.theaters || []).slice(0, 20);
+      const shows = (data.shows || []).filter((x) => x.theater < theaters.length && /^\d{4}-\d{2}-\d{2}$/.test(x.date) && x.time >= 0 && x.time < 1440);
+      if (!shows.length) throw new Error(`Google lists no showtimes for "${film}" near ${near}. Check the title, or try a nearby town.`);
+      // Keep the theaters chosen last time when they're still showing it; otherwise start with the three nearest.
+      const prev = state.plan.movie, prevNames = new Set((prev?.sel || []).map((i) => prev.theaters[i]?.name));
+      let sel = theaters.map((_, i) => i).filter((i) => prevNames.has(theaters[i].name));
+      if (!sel.length) sel = theaters.map((_, i) => i).slice(0, 3);
+      state.plan.movie = { film: String(data.film || film).slice(0, 100), near, at: Date.parse(data.fetchedAt) || Date.now(), theaters, shows, sel };
+      syncMovieDates(state.plan);
+      state.myPicks = (state.myPicks || []).filter((k) => planSlots(state.plan).some((x) => x.key === k));
+      save();
+      renderPlanInputs();
+      renderAll();
+      orgPicker.replan();
+    } catch (e) {
+      status.textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function renderMovie() {
+    const p = state.plan, mv = p.movie, list = $("movie-theaters"), status = $("movie-status");
+    list.replaceChildren();
+    if (p.startMode !== "movie") return;
+    if (!mv) { status.textContent = "Showtimes come from Google and cover about the coming week."; return; }
+    const counts = mv.theaters.map((_, i) => mv.shows.filter((x) => x.theater === i).length);
+    const dates = mv.shows.map((x) => x.date).sort();
+    const d = (s) => fmt(zonedToUtc(s, 720, p.tz), p.tz, { month: "short", day: "numeric" });
+    const old = mv.at && Date.now() - mv.at > 86400000;
+    status.textContent = `${mv.film}: ${mv.shows.length} showings at ${mv.theaters.length} theater${mv.theaters.length === 1 ? "" : "s"}, ${d(dates[0])} – ${d(dates[dates.length - 1])}.`
+      + (mv.at ? ` Looked up ${ago(mv.at)}${old ? "; Find showtimes again for changes" : ""}.` : "")
+      + " Pick the theaters you'd go to:";
+    mv.theaters.forEach((t, i) => {
+      const label = el("label", "check theater");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = mv.sel.includes(i);
+      box.addEventListener("change", () => {
+        const set = new Set(mv.sel);
+        if (box.checked) set.add(i); else set.delete(i);
+        mv.sel = [...set].sort((a, b) => a - b);
+        syncMovieDates(p);
+        save();
+        renderAll();
+        orgPicker.replan();
+      });
+      const text = el("span");
+      text.textContent = t.name;
+      const meta = el("small");
+      meta.textContent = [t.distance, `${counts[i]} showing${counts[i] === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+      text.append(meta);
+      label.append(box, text);
+      list.append(label);
+    });
   }
 
   function renderDow() {

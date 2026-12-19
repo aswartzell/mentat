@@ -4,4 +4,6 @@
 // your client ID here, or into the app's Settings panel.
 window.MENTAT_CONFIG = {
   googleClientId: "__GOOGLE_CLIENT_ID__",
+  // Movie showtimes lookup (see README): a small proxy that holds the SerpApi key.
+  showtimesApi: "https://aswartzell.net/api/mentat.php",
 };

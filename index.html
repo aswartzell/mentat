@@ -59,7 +59,7 @@
         <label>Title
           <input id="title" type="text" placeholder="Dune game time" />
         </label>
-        <div class="row">
+        <div id="dates-row" class="row">
           <label>Start date
             <input id="start-date" type="date" />
           </label>
@@ -74,7 +74,7 @@
           </div>
         </div>
         <div class="row">
-          <label>How long you'll play
+          <label><span id="duration-label">How long you'll play</span>
             <select id="duration">
               <option value="15">15 min</option>
               <option value="30">30 min</option>
@@ -82,6 +82,7 @@
               <option value="60">1 hour</option>
               <option value="90">1.5 hours</option>
               <option value="120">2 hours</option>
+              <option value="150">2.5 hours</option>
               <option value="180">3 hours</option>
               <option value="240" selected>4 hours</option>
               <option value="300">5 hours</option>
@@ -92,6 +93,7 @@
             <select id="start-mode">
               <option value="blocks">Fixed blocks</option>
               <option value="any">Any time in a range</option>
+              <option value="movie">Movie showtimes</option>
             </select>
           </label>
         </div>
@@ -108,6 +110,19 @@
           <label>Latest end
             <input id="work-end" type="time" value="23:00" step="1800" />
           </label>
+        </div>
+        <div id="movie-row" hidden>
+          <div class="row">
+            <label>Film
+              <input id="movie-film" type="text" placeholder="Dune: Part Three" maxlength="100" />
+            </label>
+            <label>Near
+              <input id="movie-near" type="text" placeholder="ZIP code or town" maxlength="60" autocomplete="postal-code" />
+            </label>
+          </div>
+          <button id="movie-find" type="button" class="btn">Find showtimes</button>
+          <p id="movie-status" class="hint" aria-live="polite"></p>
+          <div id="movie-theaters" class="theater-list"></div>
         </div>
         <details class="more">
           <summary>More options</summary>
@@ -148,7 +163,7 @@
       <div class="stack">
 
         <section class="card">
-          <h2>Your availability<small>Tap the blocks you could play</small></h2>
+          <h2>Your availability<small id="org-pick-hint">Tap the blocks you could play</small></h2>
           <div class="cal-connect">
             <button id="org-cal-check" type="button" class="btn">Check my Google Calendar</button>
             <span id="org-cal-status" class="hint">Optional: grays out blocks that clash with your calendar.</span>
@@ -256,7 +271,7 @@
         <button id="att-cal-check" type="button" class="btn">Check my Google Calendar</button>
         <span id="att-cal-status" class="hint">Optional: grays out blocks that clash with your calendar. Mentat sees only when you're busy, never event details.</span>
       </div>
-      <p class="hint pick-hint">Tap every block you could play:</p>
+      <p id="att-pick-hint" class="hint pick-hint">Tap every block you could play:</p>
       <div id="att-days" class="manual-days"></div>
       <button id="att-send" class="btn primary block">Send</button>
       <p id="att-sent" class="sent" hidden></p>

@@ -17,7 +17,7 @@
   <main class="doc">
     <p><a href="./">← Back to Mentat</a></p>
     <h1>Privacy Policy</h1>
-    <p class="muted">Last updated: December 9, 2026</p>
+    <p class="muted">Last updated: December 19, 2026</p>
 
     <p>Mentat is a free scheduling tool that helps a group find a time when everyone can meet. It runs entirely in your web browser. Mentat has no server and no database, and it does not collect, store or sell your data. If an organizer turns on the optional Google Sheets copy, their plan is also saved to a spreadsheet in their own Google Drive (see below).</p>
 
@@ -36,6 +36,9 @@
       <li><strong>Sign-in tokens</strong> are kept in your browser's session storage and are cleared when you sign out or close the tab.</li>
       <li><strong>Your plan and settings</strong> (title, dates, attendees you added) are saved in your browser's local storage on your device so they are still there next time. You can clear them from Mentat's Settings panel or by clearing your browser data.</li>
     </ul>
+
+    <h2>Movie showtimes</h2>
+    <p>If an organizer plans around a film, Mentat looks up its showtimes when they tap <em>Find showtimes</em>. Only the film title and the ZIP code or town they typed are sent, to a small lookup service run by Mentat's developer at aswartzell.net, which asks SerpApi (serpapi.com) for Google's showtimes and keeps the answer for a few hours so repeated lookups don't need a new search. No names, phone numbers, emails or calendar data are sent, and Google sign-in is not involved. The chosen theaters and showtimes then travel inside the invite link; people who answer an invite don't make a lookup.</p>
 
     <h2>The optional Google Sheets copy</h2>
     <p>If an organizer turns on Google Sheets, Mentat creates one spreadsheet per plan in the organizer's own Google Drive and rewrites it from the organizer's browser whenever the plan changes or an answer arrives, while the organizer has Mentat open and is signed in. The spreadsheet contains the plan, the best times, and for each person the organizer added: their name, mobile number and calendar email if the organizer entered them, whether and when they were invited and answered, and which blocks they are free or busy. It is written straight from the organizer's browser to Google; it does not pass through any server operated by Mentat or its developer. The spreadsheet is private to the organizer unless they share it themselves in Google Drive. Turning the feature off stops the updates; the spreadsheet stays in the organizer's Drive until they delete it.</p>
