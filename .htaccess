@@ -1,0 +1,32 @@
+# mentat.lentil.red (Hostinger). GitHub Pages ignores this file.
+DirectoryIndex index.php index.html
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  # One address: HTTPS, and mentat.lentil.red rather than lentil.red/apps/mentat/.
+  RewriteCond %{HTTP_HOST} ^(www\.)?lentil\.red$ [NC]
+  RewriteRule ^(.*)$ https://mentat.lentil.red/$1 [R=301,L]
+  RewriteCond %{HTTPS} off
+  RewriteCond %{HTTP_HOST} ^mentat\.lentil\.red$ [NC]
+  RewriteRule ^(.*)$ https://mentat.lentil.red/$1 [R=301,L]
+
+  # What GitHub Pages' build step made as files, made per request here.
+  RewriteRule ^config\.js$ config.php [L]
+  RewriteRule ^version\.json$ version.php [L]
+  RewriteRule ^index\.html$ index.php [L]
+
+  # Not for the web: Git data, tests, docs, the helpers' shared code.
+  RewriteRule ^(\.git|\.github|tests|tools)(/|$) - [R=404,L]
+  RewriteRule ^(README\.md|LICENSE|CLAUDE\.md|AGENTS\.md|api/_common\.php)$ - [R=404,L]
+</IfModule>
+
+<IfModule mod_headers.c>
+  # Assets carry ?v=<version> from index.php, so they can be cached; pages and data can't.
+  <FilesMatch "\.(css|js|webp|png|svg|ico)$">
+    Header set Cache-Control "public, max-age=604800"
+  </FilesMatch>
+  <FilesMatch "^(config\.js|version\.json)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>

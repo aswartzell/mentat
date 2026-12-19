@@ -5,7 +5,7 @@
 Live at [aswartzell.github.io/mentat](https://aswartzell.github.io/mentat/) · [About](https://aswartzell.github.io/mentat/about)
 
 Find a meeting time that works for everyone, from their Google Calendar free/busy.
-A static site for GitHub Pages, with three small PHP helpers on aswartzell.net (short links, cancelling, showtimes). It's themed after the
+Lives at [mentat.lentil.red](https://mentat.lentil.red): static pages plus a few small PHP files (short links with link previews, cancelling, showtimes) on Hostinger. The old GitHub Pages address forwards there. It's themed after the
 mentats of Frank Herbert's *Dune*: sand-and-spice colors, dunes at dusk, and a blue
 "everyone free" color for the best hours.
 
@@ -66,10 +66,23 @@ their invite, Projections ranks showings with the theater under each, and **Add 
 Calendar** fills in the theater's address.
 
 Showtimes come from Google's movie results through [SerpApi](https://serpapi.com), by way of a
-small proxy (`api/mentat.php` in the aswartzell.net repo) that holds the SerpApi key, answers
+small proxy (`api/showtimes.php`) that holds the SerpApi key, answers
 only Mentat's own pages, caches each lookup for 6 hours and caps live searches at 20 a day and
 230 a month (the free SerpApi plan has 250). Google usually lists about a week ahead, so this
 suits "this weekend" outings. `showtimesApi` in `config.js` points at the proxy.
+
+### Hosting at mentat.lentil.red
+
+Hostinger deploys this repo's `main` branch into `lentil.red/public_html/apps/mentat` on every push,
+like the other lentil.red apps; GitHub Pages still builds it too. On Hostinger:
+
+- `index.php` serves `index.html` with what the Pages build step adds (the version, `?v=` on assets) and
+  fills in the link preview for a short link (`?s=<id>`): "Chani, Andrew summons you to Game night".
+  `config.php` and `version.php` stand in for `config.js` and `version.json` (see `.htaccess`).
+- `api/` holds the helpers. Their key and data live outside the web folder, in
+  `~/domains/lentil.red/mentat-private/`: `config.php` (`serpapi_key`, `google_client_id`) and `cache/`.
+- `config.js` on GitHub Pages sets `moveTo`, so the old address hands each visitor's saved plans and
+  invites to the new one once (`#moved=…`) and forwards every link after that.
 
 ### Your invites
 
@@ -84,7 +97,7 @@ stays in the browser: no account, nothing stored on a server.
 
 Invites and replies used to carry everything in the link after `#`, which made them hundreds of
 characters long, and Messages often stopped linking them partway. Now Mentat stores that part with
-`api/mentat-link.php` in the aswartzell.net repo and texts a short link, `…/mentat/#s=<12 characters>`,
+`api/link.php` and texts a short link, `mentat.lentil.red/?s=<12 characters>`,
 which it expands when tapped. Stored links are deleted after 90 days. Links are made in the background
 while you're on The Summoned (and while a friend fills in their answer), so a tap opens Messages at once;
 if the service can't be reached within 5 seconds, the long link is sent instead. Long links still open as
@@ -95,7 +108,7 @@ before. `linkApi` in `config.js` points at it.
 **Cancel this plan…** (bottom of The Gathering) calls it off. Friends who open their invite
 afterwards see "Andrew cancelled this plan" instead of the blocks, and **Text everyone it's off**
 opens a group message. **Un-cancel** brings it back. The status lives in
-`api/mentat-status.php` in the aswartzell.net repo: one small file per plan ID, holding only a
+`api/status.php`: one small file per plan ID, holding only a
 hash of the plan's secret key (kept in the organizer's browser and registered when the first
 invite goes out), the status and when it changed. So a plan can only be cancelled from the
 browser that organizes it. `statusApi` in `config.js` points at it.

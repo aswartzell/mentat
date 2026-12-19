@@ -5,8 +5,10 @@
  *  - Organizer: three tabs (The Gathering → The Summoned → Projections).
  *  - Attendee: opened from an invite link; one screen, pick blocks, "Send to <organizer>".
  * Answers travel back as reply links that the organizer taps in Messages.
- * Links are short (#s=<id>, see Short links) or, as a fallback, carry everything (#p=… invites,
- * #r=… replies). Each also opens with "/" in place of "=", which links sent for a while used. */
+ * Links are short (?s=<id>, see Short links; older ones #s=<id>) or, as a fallback, carry
+ * everything (#p=… invites, #r=… replies). "/" in place of "=" also opens, as links sent for a
+ * while used it. Mentat lives at mentat.lentil.red; the old GitHub Pages address forwards there
+ * (see Moving house). */
 (() => {
   "use strict";
 
@@ -1822,6 +1824,12 @@
   }
 
   function handleHash() {
+    const q = new URLSearchParams(location.search).get("s");
+    if (q && /^[A-Za-z0-9]{8,16}$/.test(q)) { // a short link: ?s=<id>
+      history.replaceState(null, "", baseUrl());
+      openShort(q);
+      return;
+    }
     const h = location.hash;
     if (h === "#settings") { // hidden when the deploy provides a client ID; this reaches it anyway
       preview = null;
@@ -1853,6 +1861,7 @@
 
   const BUILD = document.querySelector('meta[name="mentat-version"]')?.content || "dev";
   const initialHash = location.hash; // so an invite/reply link survives an update reload
+  const initialSearch = location.search; // and a short link (?s=…)
   const loadedAt = Date.now();
 
   function renderBuild() {
@@ -1883,12 +1892,15 @@
       // A new query string sidesteps the cached page. Carry the original link along
       // if we're still starting up, so an invite opened on a stale page isn't lost.
       const hash = Date.now() - loadedAt < 15000 ? initialHash : "";
-      location.replace(`${baseUrl()}?v=${encodeURIComponent(version)}${hash}`);
+      const s = Date.now() - loadedAt < 15000 ? new URLSearchParams(initialSearch).get("s") : null;
+      location.replace(`${baseUrl()}?v=${encodeURIComponent(version)}${s ? `&s=${encodeURIComponent(s)}` : ""}${hash}`);
     } catch (_) { /* offline: try again next time */ }
   }
 
   function init() {
-    if (location.search) history.replaceState(null, "", baseUrl() + location.hash);
+    // Drop the ?v= that a self-update adds, but keep a short link's ?s=.
+    const sParam = new URLSearchParams(location.search).get("s");
+    if (location.search) history.replaceState(null, "", baseUrl() + (sParam ? `?s=${encodeURIComponent(sParam)}` : "") + location.hash);
     initTimezones();
     renderAuth();
     renderBuild();
@@ -2021,7 +2033,7 @@
         $("att-link").value = responseLink(inv, answer);
       }
       const long = $("att-link").value;
-      await copyWhenReady(/#s[=/]/.test(long) ? Promise.resolve(long) : shorten(long).then((l) => ($("att-link").value = l)));
+      await copyWhenReady(/[?#]s[=/]/.test(long) ? Promise.resolve(long) : shorten(long).then((l) => ($("att-link").value = l)));
       $("att-copy").textContent = "Copied";
     });
     $("tell-organizer").addEventListener("click", tellOrganizer);
@@ -2069,7 +2081,8 @@
 
   /* Invite and reply links carry everything after the #, which makes them hundreds of characters
    * long, and Messages often won't link them whole. A small service at aswartzell.net stores that
-   * part under a short random ID, so texts carry …/mentat/#s=<id>. If it can't be reached, the long
+   * part under a short random ID, so texts carry mentat.lentil.red/?s=<id>. The code is in the query, not after #, so the server
+   * sees it and can show a preview card in Messages (index.php). If it can't be reached, the long
    * link is used: it works everywhere, just less neatly. Links already made are remembered here so a
    * tap can open Messages straight away. */
   const linkApi = () => (window.MENTAT_CONFIG || {}).linkApi || "https://aswartzell.net/api/mentat-link.php";
@@ -2086,7 +2099,7 @@
   /** The short link if it's already made, else null. */
   function shortNow(long) {
     const id = shortMemo[fingerprint(fragOf(long))];
-    return id ? `${baseUrl()}#s=${id}` : null;
+    return id ? `${baseUrl()}?s=${id}` : null;
   }
   /** The short link (made now if needed), or the long one if the service can't help within 5 seconds. */
   function shorten(long) {
@@ -2106,7 +2119,7 @@
         const keys = Object.keys(shortMemo);
         if (keys.length > 300) for (const k of keys.slice(0, keys.length - 300)) delete shortMemo[k];
         try { localStorage.setItem(SHORT_KEY, JSON.stringify(shortMemo)); } catch (_) { /* full: fine */ }
-        return `${baseUrl()}#s=${d.id}`;
+        return `${baseUrl()}?s=${d.id}`;
       } catch (_) {
         return long;
       } finally {
@@ -2160,7 +2173,7 @@
   }
   /** A pasted reply may be short: expand it first. */
   async function expandPasted(text) {
-    const m = String(text).match(/#s[=/]([A-Za-z0-9]{8,16})/);
+    const m = String(text).match(/[?#&]s[=/]([A-Za-z0-9]{8,16})/);
     if (!m) return text;
     const res = await fetch(`${linkApi()}?id=${m[1]}`);
     const d = await res.json().catch(() => ({}));
@@ -2440,5 +2453,55 @@
     }
   }
 
+  /* ---------------- Moving house ---------------- */
+
+  /* Browsers keep saved data per website, so when Mentat moved from aswartzell.github.io/mentat to
+   * mentat.lentil.red, everyone's plans, invites and answers stayed behind. The old address now hands
+   * them over once, inside the link to the new one (#moved=…), and forwards every link after that. */
+  function forwardToNewHome(to) {
+    let url = to.replace(/\/?$/, "/") + location.search;
+    let carry = null;
+    try {
+      if (!localStorage.getItem("mentat:moved")) {
+        const v1 = localStorage.getItem(STORE_KEY), short = localStorage.getItem("mentat:short"), cid = localStorage.getItem(CLIENT_ID_KEY);
+        if (v1 || short) carry = { v1, short, cid };
+        localStorage.setItem("mentat:moved", String(Date.now())); // the data stays here too, as a backup
+      }
+    } catch (_) { /* storage blocked: just forward */ }
+    url += carry ? `#moved=${b64e({ ...carry, then: location.hash })}` : location.hash;
+    document.body.textContent = "Mentat has moved to mentat.lentil.red. Taking you there…";
+    location.replace(url);
+  }
+  /** On the new site: take in what the old address handed over, then carry on to the link that was tapped. */
+  function receiveHandoff(h) {
+    let d;
+    try { d = b64d(h.slice("#moved=".length)); } catch (_) { return ""; }
+    try {
+      const old = d.v1 ? JSON.parse(d.v1) : null;
+      const mine = localStorage.getItem(STORE_KEY);
+      if (old && !mine) {
+        localStorage.setItem(STORE_KEY, d.v1); // nothing here yet: take everything
+      } else if (old && Array.isArray(old.invites)) {
+        const cur = JSON.parse(mine);
+        cur.invites = cur.invites || [];
+        for (const e of old.invites) if (e && e.invite && !cur.invites.some((x) => x.invite.id === e.invite.id)) cur.invites.push(e);
+        localStorage.setItem(STORE_KEY, JSON.stringify(cur));
+      }
+      if (d.short) {
+        const memo = { ...JSON.parse(d.short), ...(JSON.parse(localStorage.getItem("mentat:short") || "{}")) };
+        localStorage.setItem("mentat:short", JSON.stringify(memo));
+      }
+      if (d.cid && !localStorage.getItem(CLIENT_ID_KEY)) localStorage.setItem(CLIENT_ID_KEY, d.cid);
+    } catch (_) { /* a damaged handoff: start fresh */ }
+    return typeof d.then === "string" ? d.then : "";
+  }
+
+  const moveTo = (window.MENTAT_CONFIG || {}).moveTo;
+  if (moveTo && location.origin !== new URL(moveTo).origin) { forwardToNewHome(moveTo); return; }
+  if (location.hash.startsWith("#moved=")) {
+    const then = receiveHandoff(location.hash);
+    history.replaceState(null, "", baseUrl() + location.search + then);
+    state = load();
+  }
   init();
 })();
