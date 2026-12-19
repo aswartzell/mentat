@@ -229,7 +229,16 @@
     }
     const out = [];
     for (const d of visibleDays(plan)) for (const [a, b] of manualSlots(plan)) out.push({ d, key: slotKey(d, a), a, b });
-    return out;
+    if (!Array.isArray(plan.only)) return out;
+    const only = new Set(plan.only); // an invite offers only the organizer's picks
+    return out.filter((x) => only.has(x.key));
+  }
+  /** The organizer's own upcoming picks: what invites offer. Null when they haven't picked any (offer everything). */
+  function offeredKeys() {
+    const p = state.plan, now = Date.now();
+    const valid = new Set(planSlots(p).filter((x) => zonedToUtc(x.d, x.a, p.tz) > now).map((x) => x.key));
+    const keys = (state.myPicks || []).filter((k) => valid.has(k));
+    return keys.length ? new Set(keys) : null;
   }
   const theaterName = (plan, i) => plan.movie?.theaters[i]?.name || "";
   /** "7pm" or "7pm IMAX": a showing's start and any special format. */
@@ -711,7 +720,7 @@
     idle: "Optional: grays out blocks that clash with your calendar.",
     plan: () => state.plan,
     picks: () => state.myPicks || [],
-    setPicks: (v) => { state.myPicks = v; save(); renderBadges(); },
+    setPicks: (v) => { state.myPicks = v; save(); renderBadges(); renderOfferNote(); },
   });
 
   let preview = null; // { invite, answer } while the organizer previews the attendee view (never saved)
@@ -803,18 +812,23 @@
       k: p.daysOfWeek.reduce((m, d) => m | (1 << d), 0), m: p.startMode === "any" ? "a" : p.startMode === "movie" ? "v" : "b", x: p.blocks,
       i: `${p.id}.${planSig(p)}`, f: state.me.name || "",
     };
-    if (p.startMode === "movie" && p.movie) x.v = moviePayload(p.movie);
+    const offered = offeredKeys();
+    if (p.startMode === "movie" && p.movie) x.v = moviePayload(p.movie, offered);
+    else if (offered) x.o = [...offered].map((k) => { const [d, m] = k.split("|"); return `${d.replace(/-/g, "")}.${Number(m).toString(36)}`; }).join(",");
     if (state.me.email) x.oe = state.me.email;
     if (state.me.phone) x.op = state.me.phone;
     if (person) { x.w = person.id; x.wn = person.name; }
     return x;
   }
-  /** The chosen theaters and their showings, packed small: "yyyymmdd:time36.theater[.type],…;…". */
-  function moviePayload(mv) {
-    const idx = new Map((mv.sel || []).map((ti, i) => [ti, i]));
+  /** The chosen theaters and their showings, packed small: "yyyymmdd:time36.theater[.type],…;…".
+   *  With `only` (the organizer's picks), just those showings and their theaters. */
+  function moviePayload(mv, only) {
+    const keyOf = (x) => `${x.date}|${x.time}|${x.theater}|${x.type}`;
+    const shows = mv.shows.filter((x) => (mv.sel || []).includes(x.theater) && (!only || only.has(keyOf(x))));
+    const sel = (mv.sel || []).filter((ti) => shows.some((x) => x.theater === ti));
+    const idx = new Map(sel.map((ti, i) => [ti, i]));
     const types = ["Standard"], byDate = new Map();
-    for (const x of mv.shows) {
-      if (!idx.has(x.theater)) continue;
+    for (const x of shows) {
       let ty = types.indexOf(x.type);
       if (ty < 0) ty = types.push(x.type) - 1;
       const k = x.date.replace(/-/g, "");
@@ -823,7 +837,7 @@
     }
     return {
       f: mv.film, y: types,
-      t: (mv.sel || []).map((ti) => [mv.theaters[ti].name, mv.theaters[ti].address || ""]),
+      t: sel.map((ti) => [mv.theaters[ti].name, mv.theaters[ti].address || ""]),
       s: [...byDate].map(([d, l]) => `${d}:${l.join(",")}`).join(";"),
     };
   }
@@ -857,6 +871,10 @@
         : x.w === true || x.w === false ? (x.w ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6]) : [6, 0],
       startMode: x.m === "a" ? "any" : x.m === "v" ? "movie" : "blocks",
       movie: x.m === "v" ? movieFromPayload(x.v) : null,
+      only: typeof x.o === "string" && x.o ? x.o.split(",").slice(0, 500).map((t) => {
+        const [d, m] = t.split(".");
+        return /^\d{8}$/.test(d) ? slotKey(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`, parseInt(m, 36)) : "";
+      }).filter(Boolean) : null,
       blocks: Array.isArray(x.x) && x.x.length ? x.x.map(Number).filter((n) => n >= 0 && n < 1440).slice(0, 24) : defaultPlan().blocks,
       id: String(x.i || "").split(".")[0], ref: String(x.i || "").slice(0, 40),
       from: String(x.f || "").slice(0, 80), fromEmail: String(x.oe || "").slice(0, 200), fromPhone: normalizePhone(x.op),
@@ -1069,6 +1087,7 @@
   function renderAll() {
     if (currentView() === "attend") { renderAttend(); return; }
     orgPicker.render();
+    renderOfferNote();
     renderPlanWarning();
     renderSummoned();
     renderProjections();
@@ -1977,6 +1996,15 @@
     }
     return [...out].sort((a, b) => a - b);
   }
+  /** Under "Your availability": what invites will offer. */
+  function renderOfferNote() {
+    const offered = offeredKeys(), movie = state.plan.startMode === "movie";
+    const what = movie ? "showing" : "block";
+    $("org-offer-note").textContent = offered
+      ? `Invites offer only the ${offered.size} ${what}${offered.size === 1 ? "" : "s"} you've picked.`
+      : `Pick the ${what}s you could make: invites offer only those. Until you pick any, they offer them all.`;
+  }
+
   function renderBlocksUi() {
     const p = state.plan;
     const mode = p.startMode;

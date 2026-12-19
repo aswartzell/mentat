@@ -24,6 +24,7 @@ get a single screen.
    makes 9–1, 10–2, 11–3 and 12–4), **any time in a range**, or **movie showtimes** (see below). Fill in your name, mobile number and
    Google email under **You**: invites carry them so answers come straight back to you. Then tap
    the blocks *you* could play (optionally **Check my Google Calendar** grays out clashes).
+   Invites offer friends only the blocks or showings you picked; until you pick any, they offer all of them.
 2. **The Summoned.** A response tracker. Add everyone you're expecting with their mobile from
    your contacts. Each row shows *Not invited yet*, *Waiting · invited 2 hr ago*, *Answered* or,
    for shared calendars, *Calendar ✓* / *Not shared yet*.
