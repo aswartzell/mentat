@@ -6,4 +6,6 @@ window.MENTAT_CONFIG = {
   googleClientId: "__GOOGLE_CLIENT_ID__",
   // Movie showtimes lookup (see README): a small proxy that holds the SerpApi key.
   showtimesApi: "https://aswartzell.net/api/mentat.php",
+  // Plan status (cancelled or not): see README.
+  statusApi: "https://aswartzell.net/api/mentat-status.php",
 };

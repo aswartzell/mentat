@@ -51,6 +51,13 @@
   </div>
 
   <main id="organize" class="org">
+    <div id="cancelled-bar" class="banner cancelled-bar" hidden>
+      <span id="cancelled-text">This plan is cancelled.</span>
+      <span class="cancelled-actions">
+        <button id="text-cancelled" type="button" class="btn primary">Text everyone it's off</button>
+        <button id="uncancel-plan" type="button" class="btn">Un-cancel</button>
+      </span>
+    </div>
     <!-- 1 · The Gathering -->
     <div id="tab-gathering" class="tabpanel two-col" role="tabpanel">
       <div class="stack">
@@ -174,7 +181,7 @@
 
         <button id="to-summoned" class="btn primary block">Next: summon the group →</button>
 
-        <p class="preview-line"><button id="new-plan" type="button" class="linklike">Start a new plan…</button></p>
+        <p class="preview-line"><span id="cancel-plan-wrap"><button id="cancel-plan" type="button" class="linklike">Cancel this plan…</button> · </span><button id="new-plan" type="button" class="linklike">Start a new plan…</button></p>
 
         <details id="settings" class="settings">
           <summary>Settings</summary>
@@ -265,6 +272,8 @@
       <p class="eyebrow">A summons from <b id="att-from">a friend</b></p>
       <h2 id="att-title" class="att-title">Dune game time</h2>
       <p id="att-when" class="hint"></p>
+      <p id="att-cancelled" class="warn" hidden></p>
+      <div id="att-answer">
       <label>Your name
         <input id="att-name" type="text" placeholder="Chani" autocomplete="given-name" />
       </label>
@@ -294,6 +303,7 @@
         <button id="tell-organizer" class="btn primary block">Text my Google email</button>
       </details>
       <p class="hint">Only the blocks you mark are shared, plus your name. Secrecy is preserved.</p>
+      </div>
     </section>
     <p class="organize-own"><button id="organize-own" type="button" class="linklike">Organizing your own game? Start here →</button></p>
   </main>

@@ -128,6 +128,7 @@
     id: newId(""), title: "", startDate: todayIn(browserTz), days: 28, workStart: "12:00", workEnd: "23:00",
     duration: 240, step: 30, tz: browserTz, daysOfWeek: [6, 0],
     startMode: "blocks", blocks: [540, 600, 660, 720],
+    key: "", registered: false, cancelledAt: 0, // the plan's secret for cancelling it (see planStatus)
     movie: null, // "movie" mode: { film, near, at, theaters: [{name, address, distance}], shows: [{date, time, theater, type}], sel: [theater indices] }
   });
   const freshState = () => ({
@@ -1088,6 +1089,7 @@
     if (currentView() === "attend") { renderAttend(); return; }
     orgPicker.render();
     renderOfferNote();
+    renderCancelled();
     renderPlanWarning();
     renderSummoned();
     renderProjections();
@@ -1264,6 +1266,7 @@
 
   function sendPersonalInvite(p) {
     if (!orgPhoneOk()) return;
+    registerPlan();
     const link = inviteLink(p);
     const nudge = p.invitedAt && !answered(p);
     const body = nudge
@@ -1277,6 +1280,7 @@
 
   function textWaiting() {
     if (!orgPhoneOk()) return;
+    registerPlan();
     const waiting = waitingPeople();
     const phones = [...new Set(waiting.map((p) => p.phone).filter(Boolean))];
     const body = `${summonsFrom()} to ${planTitle(state.plan)}! ${tapWhat(state.plan)} and hit Send: ${inviteLink()}`;
@@ -1442,6 +1446,16 @@
     $("att-from").textContent = inv.from || "a friend";
     $("att-title").textContent = planTitle(inv);
     $("att-when").textContent = describePlan(inv);
+    // In a preview the organizer's own state is the truth; a friend asks the plan service.
+    const st = preview ? (state.plan.cancelledAt ? { status: "cancelled", at: new Date(state.plan.cancelledAt).toISOString() } : null) : planStatus.get(inv.id);
+    if (!preview) checkPlanStatus(inv);
+    const off = !!st && st !== "loading" && st.status === "cancelled";
+    $("att-cancelled").hidden = !off;
+    $("att-answer").hidden = off;
+    if (off) {
+      const when = st.at ? ` on ${fmt(Date.parse(st.at), inv.tz, { weekday: "long", month: "short", day: "numeric" })}` : "";
+      $("att-cancelled").textContent = `${inv.from || "The organizer"} cancelled this plan${when}. There's nothing to answer.`;
+    }
     $("att-pick-hint").textContent = inv.startMode === "movie" ? "Tap every showing you could make:" : "Tap every block you could play:";
     $("att-name").value = answer.name || "";
     $("att-email").value = answer.email || "";
@@ -1798,6 +1812,7 @@
       textWaiting();
     });
     $("copy-invite").addEventListener("click", async () => {
+      registerPlan();
       await copy(inviteLink());
       showBanner(state.me.name
         ? "Invite link copied. Anyone who opens it can answer; their answer matches up by name."
@@ -1860,6 +1875,9 @@
     };
     $("clear-all").addEventListener("click", startOver);
     $("new-plan").addEventListener("click", startOver);
+    $("cancel-plan").addEventListener("click", cancelPlan);
+    $("uncancel-plan").addEventListener("click", uncancelPlan);
+    $("text-cancelled").addEventListener("click", textCancelled);
     showSettings(false);
 
     // Attendee
@@ -1996,6 +2014,77 @@
     }
     return [...out].sort((a, b) => a - b);
   }
+  /* ---------------- Cancelling a plan ---------------- */
+
+  /* A small service at aswartzell.net records which plans were cancelled. Each plan has a secret key
+   * that only this browser holds; the first invite registers it, so only the organizer can cancel. */
+  const statusApi = () => (window.MENTAT_CONFIG || {}).statusApi || "https://aswartzell.net/api/mentat-status.php";
+  function planKey() {
+    const p = state.plan;
+    if (!p.key) {
+      const a = new Uint8Array(18);
+      crypto.getRandomValues(a);
+      p.key = [...a].map((b) => b.toString(16).padStart(2, "0")).join("");
+      store();
+    }
+    return p.key;
+  }
+  async function setPlanStatus(status) {
+    let res;
+    try {
+      res = await fetch(statusApi(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plan: state.plan.id, key: planKey(), status }) });
+    } catch (_) { throw new Error("Couldn't reach Mentat's plan service. Check your connection and try again."); }
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `The plan service answered ${res.status}. Try again.`);
+    state.plan.registered = true;
+    return d;
+  }
+  /** Claim the plan's key before invites go out (quietly; cancelling claims it too if this fails). */
+  function registerPlan() {
+    if (state.plan.registered || state.plan.cancelledAt) return;
+    setPlanStatus("active").then(() => store()).catch(() => { /* offline: try again with the next invite */ });
+  }
+  async function cancelPlan() {
+    if (!confirm(`Cancel ${planTitle(state.plan)}?\n\nFriends who open their invite will see that it's off and can't answer. You can un-cancel it.`)) return;
+    try { await setPlanStatus("cancelled"); } catch (e) { showBanner(e.message, "error"); return; }
+    state.plan.cancelledAt = Date.now();
+    hideBanner();
+    save();
+    renderAll();
+  }
+  async function uncancelPlan() {
+    try { await setPlanStatus("active"); } catch (e) { showBanner(e.message, "error"); return; }
+    state.plan.cancelledAt = 0;
+    save();
+    renderAll();
+    showBanner(`${planTitle(state.plan)} is back on. Invites work again; let everyone know.`);
+  }
+  function textCancelled() {
+    const sign = state.me.name ? ` (${state.me.name})` : "";
+    openSms(smsHref(groupPhones(), `Change of plans: ${planTitle(state.plan)} is cancelled.${sign}`));
+  }
+  function renderCancelled() {
+    const p = state.plan, bar = $("cancelled-bar");
+    bar.hidden = !p.cancelledAt;
+    $("cancel-plan-wrap").hidden = !!p.cancelledAt;
+    if (p.cancelledAt) {
+      $("cancelled-text").textContent = `You cancelled ${planTitle(p)} ${ago(p.cancelledAt)}. Friends who open their invite see that it's off.`;
+      const n = groupPhones().length;
+      $("text-cancelled").textContent = n ? `Text everyone it's off (${n})` : "Text everyone it's off";
+    }
+  }
+
+  /** Friends' side: ask whether the plan they were invited to was cancelled. Remembered per plan. */
+  const planStatus = new Map(); // plan id → { status, at } | "loading"
+  function checkPlanStatus(inv) {
+    if (!inv || !inv.id || planStatus.has(inv.id)) return;
+    planStatus.set(inv.id, "loading");
+    fetch(`${statusApi()}?plan=${encodeURIComponent(inv.id)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { planStatus.set(inv.id, d && d.status ? d : null); if (currentView() === "attend") renderAttend(); })
+      .catch(() => planStatus.set(inv.id, null)); // can't tell: let them answer
+  }
+
   /** Under "Your availability": what invites will offer. */
   function renderOfferNote() {
     const offered = offeredKeys(), movie = state.plan.startMode === "movie";

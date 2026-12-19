@@ -71,6 +71,16 @@ only Mentat's own pages, caches each lookup for 6 hours and caps live searches a
 230 a month (the free SerpApi plan has 250). Google usually lists about a week ahead, so this
 suits "this weekend" outings. `showtimesApi` in `config.js` points at the proxy.
 
+### Cancelling a plan
+
+**Cancel this plan…** (bottom of The Gathering) calls it off. Friends who open their invite
+afterwards see "Andrew cancelled this plan" instead of the blocks, and **Text everyone it's off**
+opens a group message. **Un-cancel** brings it back. The status lives in
+`api/mentat-status.php` in the aswartzell.net repo: one small file per plan ID, holding only a
+hash of the plan's secret key (kept in the organizer's browser and registered when the first
+invite goes out), the status and when it changed. So a plan can only be cancelled from the
+browser that organizes it. `statusApi` in `config.js` points at it.
+
 ### Optional: a copy in Google Sheets
 
 Organizers who sign in with Google are offered, once, to **Save to Google Sheets**. It's opt-in
