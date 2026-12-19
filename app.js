@@ -3,8 +3,10 @@
  *
  * Two views:
  *  - Organizer: three tabs (The Gathering → The Summoned → Projections).
- *  - Attendee: opened from an invite link (#p=…); one screen, pick blocks, "Send to <organizer>".
- * Answers travel back as reply links (#r=…) that the organizer taps in Messages. */
+ *  - Attendee: opened from an invite link (#p/…); one screen, pick blocks, "Send to <organizer>".
+ * Answers travel back as reply links (#r/…) that the organizer taps in Messages.
+ * Links use "#p/" and "#r/" because Messages stops linking at the "=" of the older "#p=" / "#r=",
+ * which are still accepted. */
 (() => {
   "use strict";
 
@@ -860,7 +862,7 @@
     }
     return { film: String(v.f || "").slice(0, 100), near: "", at: 0, theaters, shows, sel: theaters.map((_, i) => i) };
   }
-  const inviteLink = (person) => `${baseUrl()}#p=${b64e(planPayload(person))}`;
+  const inviteLink = (person) => `${baseUrl()}#p/${b64e(planPayload(person))}`;
 
   function planFromPayload(x) {
     return {
@@ -890,11 +892,11 @@
     const payload = { v: 1, n: answer.name, s, d: Math.floor(cover[1] / MIN), b: enc, h: 1 };
     if (invite.w) payload.w = invite.w;
     if (invite.ref) payload.i = invite.ref;
-    return `${baseUrl()}#r=${b64e(payload)}`;
+    return `${baseUrl()}#r/${b64e(payload)}`;
   }
 
   function parseResponse(text) {
-    const m = String(text).match(/#r=([A-Za-z0-9_-]+)/) || String(text).match(/^([A-Za-z0-9_-]{20,})$/);
+    const m = String(text).match(/#r[=/]([A-Za-z0-9_-]+)/) || String(text).match(/^([A-Za-z0-9_-]{20,})$/);
     if (!m) throw new Error("That doesn't look like a Mentat reply link.");
     const x = b64d(m[1]);
     if (x.v !== 1 || !Number.isFinite(x.s) || !Number.isFinite(x.d) || x.d <= x.s) throw new Error("That reply link is damaged.");
@@ -1648,7 +1650,7 @@
     save();
   }
 
-  /** Open an invite (#p=…). An organizer opening their own invite gets a preview instead. */
+  /** Open an invite (#p/… or the older #p=…). An organizer opening their own invite gets a preview instead. */
   function openInvite(x) {
     const inv = planFromPayload(x);
     if (inv.id && inv.id === state.plan.id) { startPreview(); return; }
@@ -1707,11 +1709,11 @@
       tab = "gathering";
       showView("organize");
       showSettings(true);
-    } else if (h.startsWith("#p=")) {
+    } else if (/^#p[=/]/.test(h)) {
       try { openInvite(b64d(h.slice(3))); } catch (_) { showBanner("That invite link is damaged.", "error"); }
-    } else if (h.startsWith("#r=") && reopenOwnAnswer(h)) {
+    } else if (/^#r[=/]/.test(h) && reopenOwnAnswer(h)) {
       // A friend tapped the reply link they sent: back to their answer, not the organizer's tabs.
-    } else if (h.startsWith("#r=")) {
+    } else if (/^#r[=/]/.test(h)) {
       preview = null;
       state.view = "organize";
       save();
