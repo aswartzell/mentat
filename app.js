@@ -733,7 +733,7 @@
     idle: "Optional: grays out blocks that clash with your calendar. Mentat sees only when you're busy, never event details.",
     plan: () => att().invite,
     picks: () => att().answer.picks || [],
-    setPicks: (v) => { att().answer.picks = v; if (!preview) save(); },
+    setPicks: (v) => { att().answer.picks = v; if (!preview) save(); warmReplyLink(); },
   });
 
   /* ---------------- People ---------------- */
@@ -1034,6 +1034,7 @@
       b.setAttribute("aria-selected", String(on));
     }
     for (const name of ["gathering", "summoned", "projections"]) $(`tab-${name}`).hidden = name !== t;
+    if (t === "summoned") warmInviteLinks();
     if (t === "projections") renderProjections();
     if (t === "summoned") renderSummoned();
     if ((t === "summoned" || t === "projections") && hasToken() && Date.now() - calFetchedAt > 120000) refreshCalendars();
@@ -1109,6 +1110,7 @@
     if (currentView() === "attend") { renderAttend(); return; }
     orgPicker.render();
     renderOfferNote();
+    warmInviteLinks();
     renderCancelled();
     renderPlanWarning();
     renderSummoned();
@@ -1287,15 +1289,15 @@
   function sendPersonalInvite(p) {
     if (!orgPhoneOk()) return;
     registerPlan();
-    const link = inviteLink(p);
     const nudge = p.invitedAt && !answered(p);
-    const body = nudge
-      ? `${p.name}, still need your times for ${planTitle(state.plan)}. ${tapWhat(state.plan)} and hit Send:\n\n${link}`
-      : `${p.name}, ${summonsFrom().replace(/^You're/, "you're")} to ${planTitle(state.plan)}! ${tapWhat(state.plan)} and hit Send:\n\n${link}`;
+    const text = nudge
+      ? `${p.name}, still need your times for ${planTitle(state.plan)}. ${tapWhat(state.plan)} and hit Send:`
+      : `${p.name}, ${summonsFrom().replace(/^You're/, "you're")} to ${planTitle(state.plan)}! ${tapWhat(state.plan)} and hit Send:`;
+    const long = inviteLink(p);
     p.invitedAt = Date.now();
     save();
     renderAll();
-    openSms(smsHref(p.phone ? [p.phone] : [], body));
+    withShort(long, (link) => openSms(smsHref(p.phone ? [p.phone] : [], `${text}\n\n${link}`)));
   }
 
   function textWaiting() {
@@ -1303,12 +1305,13 @@
     registerPlan();
     const waiting = waitingPeople();
     const phones = [...new Set(waiting.map((p) => p.phone).filter(Boolean))];
-    const body = `${summonsFrom()} to ${planTitle(state.plan)}! ${tapWhat(state.plan)} and hit Send:\n\n${inviteLink()}`;
+    const text = `${summonsFrom()} to ${planTitle(state.plan)}! ${tapWhat(state.plan)} and hit Send:`;
+    const long = inviteLink();
     const now = Date.now();
     waiting.forEach((p) => { if (p.phone || !phones.length) p.invitedAt = now; });
     save();
     renderAll();
-    openSms(smsHref(phones, body));
+    withShort(long, (link) => openSms(smsHref(phones, `${text}\n\n${link}`)));
   }
 
   function shade(free, total) {
@@ -1497,15 +1500,18 @@
     answer.name = name;
     const n = picksToBusy(inv, answer.picks).n;
     if (!n) { showBanner(inv.startMode === "movie" ? "Tap at least one showing you could make." : "Tap at least one block you could play.", "error"); return; }
-    const link = responseLink(inv, answer);
-    $("att-link").value = link;
+    const long = responseLink(inv, answer);
+    $("att-link").value = shortNow(long) || long;
     if (preview) { showBanner(`Preview: this would open Messages to ${inv.from || "you"} with ${n} block${n === 1 ? "" : "s"} and the reply link. Nothing was sent.`); return; }
     answer.sentAt = Date.now();
     save();
     renderAttend();
     if (!inv.fromPhone) $("att-copy-way").open = true;
     const can = inv.startMode === "movie" ? `I can make ${n} of the showings for ${planTitle(inv)}` : `I can play ${planTitle(inv)} in ${n} of the blocks`;
-    openSms(smsHref(inv.fromPhone ? [inv.fromPhone] : [], `${name} here: ${can}. Tap to add my answer to Mentat:\n\n${link}`));
+    withShort(long, (link) => {
+      $("att-link").value = link;
+      openSms(smsHref(inv.fromPhone ? [inv.fromPhone] : [], `${name} here: ${can}. Tap to add my answer to Mentat:\n\n${link}`));
+    });
   }
 
   /* Share my calendar instead */
@@ -1582,6 +1588,18 @@
   }
   function hideBanner() { $("banner").hidden = true; }
 
+  /** Copy text that's still on its way (a short link being made) without losing the tap's permission. */
+  async function copyWhenReady(promise) {
+    if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": promise.then((t) => new Blob([t], { type: "text/plain" })) })]);
+        return promise;
+      } catch (_) { /* fall back below */ }
+    }
+    const text = await promise;
+    await copy(text);
+    return text;
+  }
   async function copy(text) {
     try { await navigator.clipboard.writeText(text); } catch (_) {
       const ta = document.createElement("textarea");
@@ -1727,6 +1745,10 @@
       tab = "gathering";
       showView("organize");
       showSettings(true);
+    } else if (/^#s\/[A-Za-z0-9]{8,16}$/.test(h)) {
+      history.replaceState(null, "", baseUrl());
+      openShort(h.slice(3));
+      return;
     } else if (/^#p[=/]/.test(h)) {
       try { openInvite(b64d(h.slice(3))); } catch (_) { showBanner("That invite link is damaged.", "error"); }
     } else if (/^#r[=/]/.test(h) && reopenOwnAnswer(h)) {
@@ -1833,14 +1855,16 @@
     });
     $("copy-invite").addEventListener("click", async () => {
       registerPlan();
-      await copy(inviteLink());
+      await copyWhenReady(shorten(inviteLink()));
       showBanner(state.me.name
         ? "Invite link copied. Anyone who opens it can answer; their answer matches up by name."
         : "Invite link copied. Tip: fill in your name under The Gathering → You so friends know who it's from.");
     });
-    $("add-link-form").addEventListener("submit", (e) => {
+    $("add-link-form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const r = addResponse($("link-input").value.trim());
+      let text = $("link-input").value.trim();
+      try { text = await expandPasted(text); } catch (err) { showBanner(err.message, "error"); return; }
+      const r = addResponse(text);
       showBanner(r.msg, r.ok ? "" : "error");
       if (r.ok) { $("link-input").value = ""; renderAll(); }
     });
@@ -1901,7 +1925,7 @@
     showSettings(false);
 
     // Attendee
-    $("att-name").addEventListener("input", () => { att().answer.name = $("att-name").value.trim(); if (!preview) save(); });
+    $("att-name").addEventListener("input", () => { att().answer.name = $("att-name").value.trim(); if (!preview) save(); warmReplyLink(); });
     $("att-email").addEventListener("input", () => { att().answer.email = $("att-email").value.trim(); if (!preview) save(); });
     $("att-cal-check").addEventListener("click", () => attPicker.check());
     $("att-send").addEventListener("click", sendAnswer);
@@ -1912,7 +1936,8 @@
         if (!answer.name || !picksToBusy(inv, answer.picks).n) { showBanner("Add your name and tap at least one block first.", "error"); return; }
         $("att-link").value = responseLink(inv, answer);
       }
-      await copy($("att-link").value);
+      const long = $("att-link").value;
+      await copyWhenReady(long.includes("#s/") ? Promise.resolve(long) : shorten(long).then((l) => ($("att-link").value = l)));
       $("att-copy").textContent = "Copied";
     });
     $("tell-organizer").addEventListener("click", tellOrganizer);
@@ -1963,6 +1988,109 @@
     const who = c.free.length === c.total ? "Everyone's free." : `Free: ${c.free.map((p) => p.label.replace(/ \(you\)$/, "")).join(", ")}.`;
     return `The mentat has computed: ${planTitle(state.plan)}, ${range}. ${who} Who's in?`;
   }
+  /* ---------------- Short links ---------------- */
+
+  /* Invite and reply links carry everything after the #, which makes them hundreds of characters
+   * long, and Messages often won't link them whole. A small service at aswartzell.net stores that
+   * part under a short random ID, so texts carry …/mentat/#s/<id>. If it can't be reached, the long
+   * link is used: it works everywhere, just less neatly. Links already made are remembered here so a
+   * tap can open Messages straight away. */
+  const linkApi = () => (window.MENTAT_CONFIG || {}).linkApi || "https://aswartzell.net/api/mentat-link.php";
+  const SHORT_KEY = "mentat:short";
+  const shortMemo = (() => { try { return JSON.parse(localStorage.getItem(SHORT_KEY)) || {}; } catch (_) { return {}; } })();
+  const pending = new Map(); // fragment → Promise
+  /** A cheap fingerprint of a link's data, to remember its short ID by. */
+  function fingerprint(str) {
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 2246822507); }
+    return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36) + str.length.toString(36);
+  }
+  const fragOf = (long) => long.slice(long.indexOf("#") + 1); // "p/…" or "r/…"
+  /** The short link if it's already made, else null. */
+  function shortNow(long) {
+    const id = shortMemo[fingerprint(fragOf(long))];
+    return id ? `${baseUrl()}#s/${id}` : null;
+  }
+  /** The short link (made now if needed), or the long one if the service can't help within 5 seconds. */
+  function shorten(long) {
+    const known = shortNow(long);
+    if (known) return Promise.resolve(known);
+    const frag = fragOf(long);
+    if (pending.has(frag)) return pending.get(frag);
+    const job = (async () => {
+      try {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 5000);
+        const res = await fetch(linkApi(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: frag }), signal: ctl.signal });
+        clearTimeout(timer);
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok || !d.id) return long;
+        shortMemo[fingerprint(frag)] = d.id;
+        const keys = Object.keys(shortMemo);
+        if (keys.length > 300) for (const k of keys.slice(0, keys.length - 300)) delete shortMemo[k];
+        try { localStorage.setItem(SHORT_KEY, JSON.stringify(shortMemo)); } catch (_) { /* full: fine */ }
+        return `${baseUrl()}#s/${d.id}`;
+      } catch (_) {
+        return long;
+      } finally {
+        pending.delete(frag);
+      }
+    })();
+    pending.set(frag, job);
+    return job;
+  }
+  /** Use a link straight away when it's ready (so Messages opens within the tap), else once it is. */
+  function withShort(long, use) {
+    const now = shortNow(long);
+    if (now) { use(now); return; }
+    shorten(long).then(use);
+  }
+  /** Get the organizer's links ready while they're on The Summoned, so Invite opens Messages at once. */
+  let warmTimer = 0;
+  function warmInviteLinks() {
+    clearTimeout(warmTimer);
+    warmTimer = setTimeout(() => {
+      if (preview || currentView() !== "organize" || tab !== "summoned") return;
+      shorten(inviteLink());
+      for (const p of state.people) if (p.enabled !== false && !p.demo) shorten(inviteLink(p));
+    }, 600);
+  }
+  /** And a friend's reply, once they've named themselves and picked something. */
+  let warmReplyTimer = 0;
+  function warmReplyLink() {
+    clearTimeout(warmReplyTimer);
+    warmReplyTimer = setTimeout(() => {
+      if (preview || currentView() !== "attend") return;
+      const { invite: inv, answer } = att();
+      const name = $("att-name").value.trim();
+      if (!inv || !name || !picksToBusy(inv, answer.picks).n) return;
+      shorten(responseLink(inv, { ...answer, name }));
+    }, 1200);
+  }
+  /** Open a short link: fetch what it stands for, then carry on as if the long link was tapped. */
+  async function openShort(id) {
+    showBanner("Opening the summons…");
+    try {
+      const res = await fetch(`${linkApi()}?id=${encodeURIComponent(id)}`);
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !/^[pr]\/[A-Za-z0-9_-]+$/.test(d.data || "")) throw new Error(d.error || "");
+      hideBanner();
+      history.replaceState(null, "", `${baseUrl()}#${d.data}`);
+      handleHash();
+    } catch (e) {
+      showBanner(`${e.message || "That link couldn't be opened."} Ask whoever sent it for a fresh one.`, "error");
+    }
+  }
+  /** A pasted reply may be short: expand it first. */
+  async function expandPasted(text) {
+    const m = String(text).match(/#s\/([A-Za-z0-9]{8,16})/);
+    if (!m) return text;
+    const res = await fetch(`${linkApi()}?id=${m[1]}`);
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || !d.data) throw new Error(d.error || "That reply link couldn't be opened.");
+    return `#${d.data}`;
+  }
+
   // Links go on a line of their own: Messages links a long address in full only when no words
   // run up against it.
   /** sms: link that opens Messages with recipients and a draft. Apple and Android differ. */

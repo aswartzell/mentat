@@ -5,7 +5,7 @@
 Live at [aswartzell.github.io/mentat](https://aswartzell.github.io/mentat/) · [About](https://aswartzell.github.io/mentat/about)
 
 Find a meeting time that works for everyone, from their Google Calendar free/busy.
-A static site with no backend that's ready for GitHub Pages. It's themed after the
+A static site for GitHub Pages, with three small PHP helpers on aswartzell.net (short links, cancelling, showtimes). It's themed after the
 mentats of Frank Herbert's *Dune*: sand-and-spice colors, dunes at dusk, and a blue
 "everyone free" color for the best hours.
 
@@ -70,6 +70,16 @@ small proxy (`api/mentat.php` in the aswartzell.net repo) that holds the SerpApi
 only Mentat's own pages, caches each lookup for 6 hours and caps live searches at 20 a day and
 230 a month (the free SerpApi plan has 250). Google usually lists about a week ahead, so this
 suits "this weekend" outings. `showtimesApi` in `config.js` points at the proxy.
+
+### Short links
+
+Invites and replies used to carry everything in the link after `#`, which made them hundreds of
+characters long, and Messages often stopped linking them partway. Now Mentat stores that part with
+`api/mentat-link.php` in the aswartzell.net repo and texts a short link, `…/mentat/#s/<12 characters>`,
+which it expands when tapped. Stored links are deleted after 90 days. Links are made in the background
+while you're on The Summoned (and while a friend fills in their answer), so a tap opens Messages at once;
+if the service can't be reached within 5 seconds, the long link is sent instead. Long links still open as
+before. `linkApi` in `config.js` points at it.
 
 ### Cancelling a plan
 

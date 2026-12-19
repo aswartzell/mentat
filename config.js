@@ -8,4 +8,6 @@ window.MENTAT_CONFIG = {
   showtimesApi: "https://aswartzell.net/api/mentat.php",
   // Plan status (cancelled or not): see README.
   statusApi: "https://aswartzell.net/api/mentat-status.php",
+  // Short invite and reply links: see README.
+  linkApi: "https://aswartzell.net/api/mentat-link.php",
 };
