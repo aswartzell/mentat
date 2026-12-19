@@ -1290,8 +1290,8 @@
     const link = inviteLink(p);
     const nudge = p.invitedAt && !answered(p);
     const body = nudge
-      ? `${p.name}, still need your times for ${planTitle(state.plan)}. ${tapWhat(state.plan)} and hit Send: ${link}`
-      : `${p.name}, ${summonsFrom().replace(/^You're/, "you're")} to ${planTitle(state.plan)}! ${tapWhat(state.plan)} and hit Send: ${link}`;
+      ? `${p.name}, still need your times for ${planTitle(state.plan)}. ${tapWhat(state.plan)} and hit Send:\n\n${link}`
+      : `${p.name}, ${summonsFrom().replace(/^You're/, "you're")} to ${planTitle(state.plan)}! ${tapWhat(state.plan)} and hit Send:\n\n${link}`;
     p.invitedAt = Date.now();
     save();
     renderAll();
@@ -1303,7 +1303,7 @@
     registerPlan();
     const waiting = waitingPeople();
     const phones = [...new Set(waiting.map((p) => p.phone).filter(Boolean))];
-    const body = `${summonsFrom()} to ${planTitle(state.plan)}! ${tapWhat(state.plan)} and hit Send: ${inviteLink()}`;
+    const body = `${summonsFrom()} to ${planTitle(state.plan)}! ${tapWhat(state.plan)} and hit Send:\n\n${inviteLink()}`;
     const now = Date.now();
     waiting.forEach((p) => { if (p.phone || !phones.length) p.invitedAt = now; });
     save();
@@ -1505,7 +1505,7 @@
     renderAttend();
     if (!inv.fromPhone) $("att-copy-way").open = true;
     const can = inv.startMode === "movie" ? `I can make ${n} of the showings for ${planTitle(inv)}` : `I can play ${planTitle(inv)} in ${n} of the blocks`;
-    openSms(smsHref(inv.fromPhone ? [inv.fromPhone] : [], `${name} here: ${can}. Tap to add my answer to Mentat: ${link}`));
+    openSms(smsHref(inv.fromPhone ? [inv.fromPhone] : [], `${name} here: ${can}. Tap to add my answer to Mentat:\n\n${link}`));
   }
 
   /* Share my calendar instead */
@@ -1963,6 +1963,8 @@
     const who = c.free.length === c.total ? "Everyone's free." : `Free: ${c.free.map((p) => p.label.replace(/ \(you\)$/, "")).join(", ")}.`;
     return `The mentat has computed: ${planTitle(state.plan)}, ${range}. ${who} Who's in?`;
   }
+  // Links go on a line of their own: Messages links a long address in full only when no words
+  // run up against it.
   /** sms: link that opens Messages with recipients and a draft. Apple and Android differ. */
   function smsHref(numbers, body) {
     const apple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
