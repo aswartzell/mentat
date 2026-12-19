@@ -3,10 +3,10 @@
  *
  * Two views:
  *  - Organizer: three tabs (The Gathering → The Summoned → Projections).
- *  - Attendee: opened from an invite link (#p/…); one screen, pick blocks, "Send to <organizer>".
- * Answers travel back as reply links (#r/…) that the organizer taps in Messages.
- * Links use "#p/" and "#r/" because Messages stops linking at the "=" of the older "#p=" / "#r=",
- * which are still accepted. */
+ *  - Attendee: opened from an invite link; one screen, pick blocks, "Send to <organizer>".
+ * Answers travel back as reply links that the organizer taps in Messages.
+ * Links are short (#s=<id>, see Short links) or, as a fallback, carry everything (#p=… invites,
+ * #r=… replies). Each also opens with "/" in place of "=", which links sent for a while used. */
 (() => {
   "use strict";
 
@@ -862,7 +862,7 @@
     }
     return { film: String(v.f || "").slice(0, 100), near: "", at: 0, theaters, shows, sel: theaters.map((_, i) => i) };
   }
-  const inviteLink = (person) => `${baseUrl()}#p/${b64e(planPayload(person))}`;
+  const inviteLink = (person) => `${baseUrl()}#p=${b64e(planPayload(person))}`;
 
   function planFromPayload(x) {
     return {
@@ -892,7 +892,7 @@
     const payload = { v: 1, n: answer.name, s, d: Math.floor(cover[1] / MIN), b: enc, h: 1 };
     if (invite.w) payload.w = invite.w;
     if (invite.ref) payload.i = invite.ref;
-    return `${baseUrl()}#r/${b64e(payload)}`;
+    return `${baseUrl()}#r=${b64e(payload)}`;
   }
 
   function parseResponse(text) {
@@ -1686,7 +1686,7 @@
     save();
   }
 
-  /** Open an invite (#p/… or the older #p=…). An organizer opening their own invite gets a preview instead. */
+  /** Open an invite (#p=… or #p/…). An organizer opening their own invite gets a preview instead. */
   function openInvite(x) {
     const inv = planFromPayload(x);
     if (inv.id && inv.id === state.plan.id) { startPreview(); return; }
@@ -1745,7 +1745,7 @@
       tab = "gathering";
       showView("organize");
       showSettings(true);
-    } else if (/^#s\/[A-Za-z0-9]{8,16}$/.test(h)) {
+    } else if (/^#s[=/][A-Za-z0-9]{8,16}$/.test(h)) {
       history.replaceState(null, "", baseUrl());
       openShort(h.slice(3));
       return;
@@ -1937,7 +1937,7 @@
         $("att-link").value = responseLink(inv, answer);
       }
       const long = $("att-link").value;
-      await copyWhenReady(long.includes("#s/") ? Promise.resolve(long) : shorten(long).then((l) => ($("att-link").value = l)));
+      await copyWhenReady(/#s[=/]/.test(long) ? Promise.resolve(long) : shorten(long).then((l) => ($("att-link").value = l)));
       $("att-copy").textContent = "Copied";
     });
     $("tell-organizer").addEventListener("click", tellOrganizer);
@@ -1992,7 +1992,7 @@
 
   /* Invite and reply links carry everything after the #, which makes them hundreds of characters
    * long, and Messages often won't link them whole. A small service at aswartzell.net stores that
-   * part under a short random ID, so texts carry …/mentat/#s/<id>. If it can't be reached, the long
+   * part under a short random ID, so texts carry …/mentat/#s=<id>. If it can't be reached, the long
    * link is used: it works everywhere, just less neatly. Links already made are remembered here so a
    * tap can open Messages straight away. */
   const linkApi = () => (window.MENTAT_CONFIG || {}).linkApi || "https://aswartzell.net/api/mentat-link.php";
@@ -2005,11 +2005,11 @@
     for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 2246822507); }
     return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36) + str.length.toString(36);
   }
-  const fragOf = (long) => long.slice(long.indexOf("#") + 1); // "p/…" or "r/…"
+  const fragOf = (long) => long.slice(long.indexOf("#") + 1).replace(/^([pr])=/, "$1/"); // stored as "p/…" or "r/…"
   /** The short link if it's already made, else null. */
   function shortNow(long) {
     const id = shortMemo[fingerprint(fragOf(long))];
-    return id ? `${baseUrl()}#s/${id}` : null;
+    return id ? `${baseUrl()}#s=${id}` : null;
   }
   /** The short link (made now if needed), or the long one if the service can't help within 5 seconds. */
   function shorten(long) {
@@ -2029,7 +2029,7 @@
         const keys = Object.keys(shortMemo);
         if (keys.length > 300) for (const k of keys.slice(0, keys.length - 300)) delete shortMemo[k];
         try { localStorage.setItem(SHORT_KEY, JSON.stringify(shortMemo)); } catch (_) { /* full: fine */ }
-        return `${baseUrl()}#s/${d.id}`;
+        return `${baseUrl()}#s=${d.id}`;
       } catch (_) {
         return long;
       } finally {
@@ -2075,7 +2075,7 @@
       const d = await res.json().catch(() => ({}));
       if (!res.ok || !/^[pr]\/[A-Za-z0-9_-]+$/.test(d.data || "")) throw new Error(d.error || "");
       hideBanner();
-      history.replaceState(null, "", `${baseUrl()}#${d.data}`);
+      history.replaceState(null, "", `${baseUrl()}#${d.data.replace(/^([pr])\//, "$1=")}`);
       handleHash();
     } catch (e) {
       showBanner(`${e.message || "That link couldn't be opened."} Ask whoever sent it for a fresh one.`, "error");
@@ -2083,12 +2083,12 @@
   }
   /** A pasted reply may be short: expand it first. */
   async function expandPasted(text) {
-    const m = String(text).match(/#s\/([A-Za-z0-9]{8,16})/);
+    const m = String(text).match(/#s[=/]([A-Za-z0-9]{8,16})/);
     if (!m) return text;
     const res = await fetch(`${linkApi()}?id=${m[1]}`);
     const d = await res.json().catch(() => ({}));
     if (!res.ok || !d.data) throw new Error(d.error || "That reply link couldn't be opened.");
-    return `#${d.data}`;
+    return `#${d.data.replace(/^([pr])\//, "$1=")}`;
   }
 
   // Links go on a line of their own: Messages links a long address in full only when no words

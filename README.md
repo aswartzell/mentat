@@ -75,7 +75,7 @@ suits "this weekend" outings. `showtimesApi` in `config.js` points at the proxy.
 
 Invites and replies used to carry everything in the link after `#`, which made them hundreds of
 characters long, and Messages often stopped linking them partway. Now Mentat stores that part with
-`api/mentat-link.php` in the aswartzell.net repo and texts a short link, `…/mentat/#s/<12 characters>`,
+`api/mentat-link.php` in the aswartzell.net repo and texts a short link, `…/mentat/#s=<12 characters>`,
 which it expands when tapped. Stored links are deleted after 90 days. Links are made in the background
 while you're on The Summoned (and while a friend fills in their answer), so a tap opens Messages at once;
 if the service can't be reached within 5 seconds, the long link is sent instead. Long links still open as
