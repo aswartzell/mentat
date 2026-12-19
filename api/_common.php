@@ -42,6 +42,15 @@ function mentat_cache_dir($sub = '') {
     return '';
 }
 
+/** Where the helpers kept data before Mentat moved here (same hosting account): links and plan
+ *  statuses made then are read from there when this site doesn't have them. '' if not there. */
+function mentat_legacy_dir($sub) {
+    $env = getenv('MENTAT_LEGACY');
+    $base = $env ? rtrim($env, '/') : dirname(mentat_private_dir()) . '/../aswartzell.net/mentat-cache';
+    $dir = $base . '/' . $sub;
+    return is_dir($dir) ? $dir : '';
+}
+
 /** The request's Origin, or the origin of its Referer (same-site GETs send no Origin). */
 function mentat_request_origin() {
     $o = $_SERVER['HTTP_ORIGIN'] ?? '';

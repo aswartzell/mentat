@@ -49,7 +49,9 @@ echo $html;
 function mentat_link_preview($id) {
     $dir = mentat_cache_dir('links');
     $file = "$dir/$id.json";
-    if ($dir === '' || !is_file($file) || time() - filemtime($file) > 90 * 86400) return null;
+    $legacy = mentat_legacy_dir('links');
+    if (!is_file($file) && $legacy !== '') $file = "$legacy/$id.json"; // made before the move
+    if (!is_file($file) || time() - filemtime($file) > 90 * 86400) return null;
     $rec = json_decode((string)file_get_contents($file), true);
     $data = is_array($rec) ? (string)($rec['data'] ?? '') : '';
     if (!preg_match('#^([pr])/([A-Za-z0-9_-]+)$#', $data, $m)) return null;

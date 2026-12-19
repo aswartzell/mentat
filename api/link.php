@@ -38,6 +38,8 @@ if ($method === 'GET') {
     $id = (string)($_GET['id'] ?? '');
     if (!preg_match('/^[A-Za-z0-9]{8,16}$/', $id)) fail(404, 'No such link.');
     $file = linksDir() . "/$id.json";
+    $legacy = mentat_legacy_dir('links');
+    if (!is_file($file) && $legacy !== '') $file = "$legacy/$id.json"; // made before the move
     if (!is_file($file) || time() - filemtime($file) > KEEP_DAYS * 86400) fail(404, 'This link has expired.');
     $rec = json_decode((string)file_get_contents($file), true);
     if (!is_array($rec) || empty($rec['data'])) fail(404, 'No such link.');

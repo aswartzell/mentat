@@ -38,6 +38,8 @@ if ($method === 'GET') {
     $id = (string)($_GET['plan'] ?? '');
     if (!validId($id)) fail(400, 'Unknown plan.');
     $file = plansDir() . "/$id.json";
+    $legacy = mentat_legacy_dir('plans');
+    if (!is_file($file) && $legacy !== '') $file = "$legacy/$id.json"; // cancelled before the move
     $rec = is_file($file) ? json_decode((string)file_get_contents($file), true) : null;
     out(200, view($id, is_array($rec) ? $rec : []));
 }
@@ -58,6 +60,11 @@ $file = "$dir/$id.json";
 $fh = fopen($file, 'c+');
 if (!$fh || !flock($fh, LOCK_EX)) fail(500, 'Plan status storage is busy. Try again.');
 $rec = json_decode((string)stream_get_contents($fh), true);
+if (!is_array($rec) || empty($rec['hash'])) { // first time here: start from its record before the move, if any
+    $legacy = mentat_legacy_dir('plans');
+    $old = $legacy !== '' && is_file("$legacy/$id.json") ? json_decode((string)file_get_contents("$legacy/$id.json"), true) : null;
+    if (is_array($old) && !empty($old['hash'])) $rec = $old;
+}
 $hash = hash('sha256', $key);
 
 if (!is_array($rec) || empty($rec['hash'])) {
