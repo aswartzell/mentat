@@ -62,6 +62,7 @@ function mentat_link_preview($id) {
 
     if ($m[1] === 'r') {
         $name = $clip($x['n'] ?? '') ?: 'A friend';
+        if (($x['q'] ?? 0) === 1) return ['title' => "$name picked a time", 'description' => 'Tap to see it in Mentat.'];
         return ['title' => "$name answered your summons", 'description' => "Tap to add $name's times to Mentat."];
     }
     $film = is_array($x['v'] ?? null) ? $clip($x['v']['f'] ?? '') : '';
@@ -69,6 +70,9 @@ function mentat_link_preview($id) {
     $from = $clip($x['f'] ?? '', 40);
     $to = $clip($x['wn'] ?? '', 40);
     $title = ($to !== '' ? "$to, " : '') . ($from !== '' ? "$from summons you to $what" : "You're summoned to $what");
+    if (($x['q'] ?? 0) === 1) { // a quick reply, not a summons
+        return ['title' => $what, 'description' => ($from !== '' ? "Times from $from. " : '') . 'Tap the ones that work.'];
+    }
     $desc = ($m[1] === 'p' && ($x['m'] ?? '') === 'v') ? 'Tap the showings you could make.' : 'Tap the times you could make.';
     $when = mentat_date_range($x);
     return ['title' => $title, 'description' => $when ? "$when · $desc" : $desc];

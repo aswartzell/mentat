@@ -84,6 +84,19 @@ like the other lentil.red apps; GitHub Pages still builds it too. On Hostinger:
 - `config.js` on GitHub Pages sets `moveTo`, so the old address hands each visitor's saved plans and
   invites to the new one once (`#moved=…`) and forwards every link after that.
 
+### Quick reply
+
+For a text like "Ossian would love a video chat with Elliott this week. Is there a time that might work?"
+Tap **Quick reply**, paste the message, and Mentat fills in who, what, how long, which days and which hours.
+Check your calendar if you like, tap a few times (or **Pick three for me**), and **Copy reply** gives you a
+drafted answer with a link. They tap what works; their answer comes back as a text, and tapping it lets you
+settle on one, copy a confirmation and add it to Google Calendar.
+
+The message is read by plain rules in the browser (`readMessage` in `app.js`): it's never sent or stored, and
+no AI service is involved. Quick replies live in `state.quicks`, apart from the organizer's plan. Their links
+are ordinary invites and replies marked `q: 1`, without the organizer's email. Someone in another time zone
+sees each time in theirs too.
+
 ### Your invites
 
 Every summons opened on a device is kept in a list, each with its own answer, so someone invited

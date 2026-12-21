@@ -62,6 +62,10 @@
   </div>
 
   <main id="organize" class="org">
+    <div class="banner switch-bar quick-offer">
+      <span><b>Got a “when works for you?” text?</b> Paste it and Mentat drafts your answer.</span>
+      <button id="open-quick" type="button" class="btn primary">Quick reply</button>
+    </div>
     <section id="org-invites" class="card invites" hidden aria-label="Your invites"></section>
     <div id="cancelled-bar" class="banner cancelled-bar" hidden>
       <span id="cancelled-text">This plan is cancelled.</span>
@@ -274,6 +278,65 @@
     </div>
   </main>
 
+  <!-- ================= Quick reply ================= -->
+  <main id="quick" class="attend" hidden>
+    <p class="quick-top"><button id="quick-back" type="button" class="linklike">← Back to my plan</button></p>
+    <section class="card">
+      <h2>Quick reply<small>For “is there a day and time that might work?”</small></h2>
+      <label>Paste their message
+        <textarea id="quick-msg" rows="3" placeholder="Chani would love a video chat with Leto this week. Is there a time that might work?"></textarea>
+      </label>
+      <p class="hint">Read on this device only. The message isn't sent anywhere or saved.</p>
+      <div class="quick-who">
+        <label>Your side <input id="quick-us" type="text" placeholder="Leto" maxlength="40" autocomplete="off" /></label>
+        <button id="quick-swap" type="button" class="btn ghost" aria-label="Swap the two names" title="Swap the two names">⇄</button>
+        <label>Their side <input id="quick-them" type="text" placeholder="Chani" maxlength="40" autocomplete="off" /></label>
+      </div>
+      <div class="row">
+        <label>What <input id="quick-what" type="text" placeholder="Video chat" maxlength="60" autocomplete="off" /></label>
+        <label>How long <select id="quick-duration"></select></label>
+      </div>
+      <details class="more">
+        <summary>Days and hours</summary>
+        <div class="row">
+          <label>From <input id="quick-start" type="date" /></label>
+          <label>For (days) <input id="quick-num-days" type="number" min="1" max="30" /></label>
+        </div>
+        <div id="quick-dow" class="dow" role="group" aria-label="Days of the week">
+          <button type="button" data-d="1">Mon</button><button type="button" data-d="2">Tue</button><button type="button" data-d="3">Wed</button><button type="button" data-d="4">Thu</button><button type="button" data-d="5">Fri</button><button type="button" data-d="6">Sat</button><button type="button" data-d="0">Sun</button>
+        </div>
+        <div class="row quick-hours">
+          <label>Between <input id="quick-from" type="time" step="1800" /></label>
+          <label>and <input id="quick-to" type="time" step="1800" /></label>
+        </div>
+      </details>
+    </section>
+    <section class="card">
+      <h2>Times to offer<small>Tap a few that suit you</small></h2>
+      <div class="cal-connect">
+        <button id="quick-cal-check" type="button" class="btn">Check my Google Calendar</button>
+        <span id="quick-cal-status" class="hint"></span>
+      </div>
+      <button id="quick-suggest" type="button" class="btn">Pick three for me</button>
+      <div id="quick-days" class="manual-days"></div>
+    </section>
+    <section class="card">
+      <h2>Your reply<small>Change the words however you like; the link goes underneath</small></h2>
+      <textarea id="quick-draft" rows="3" aria-label="Your reply"></textarea>
+      <p id="quick-redraft-line" class="hint"><button id="quick-redraft" type="button" class="linklike" hidden>Go back to Mentat's wording</button></p>
+      <div class="row">
+        <label>Your name <input id="quick-name" type="text" placeholder="Jessica" autocomplete="given-name" /></label>
+        <label>Your mobile (optional) <input id="quick-phone" type="tel" placeholder="+1 555 555 0100" autocomplete="tel" /></label>
+      </div>
+      <p class="hint">Your name and mobile go in the link, so their answer is texted straight to you. Without a mobile, they pick you in Messages.</p>
+      <div class="btn-row">
+        <button id="quick-copy" type="button" class="btn primary">Copy reply</button>
+        <button id="quick-share" type="button" class="btn" hidden>Share…</button>
+      </div>
+    </section>
+    <section id="quick-list" class="card invites" hidden aria-label="Your quick replies"></section>
+  </main>
+
   <!-- ================= Attendee view ================= -->
   <main id="attend" class="attend" hidden>
     <div id="own-plan-bar" class="banner switch-bar" hidden>
@@ -285,7 +348,7 @@
       <button id="exit-preview" type="button" class="btn">Back to organizing</button>
     </div>
     <section class="card">
-      <p class="eyebrow">A summons from <b id="att-from">a friend</b></p>
+      <p class="eyebrow"><span id="att-eyebrow">A summons from</span> <b id="att-from">a friend</b></p>
       <h2 id="att-title" class="att-title">Dune game time</h2>
       <p id="att-when" class="hint"></p>
       <p id="att-cancelled" class="warn" hidden></p>

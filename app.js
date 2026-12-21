@@ -141,6 +141,8 @@
     invites: [], // every invite opened here: [{ invite, answer, seenAt }]; the one on screen is synced into it
     drive: { on: false, asked: false }, // the organizer's choice about Google Sheets; kept across plans
     sheet: null, // { id, url, planId, at }: this plan's spreadsheet
+    quicks: [], // quick replies sent from here, newest first (see Quick reply)
+    ours: [], // names on our side of earlier quick replies, so the next message is read right
   });
 
   /**
@@ -158,6 +160,8 @@
     out.drive = { ...freshState().drive, ...(s.drive || {}) };
     if (!Array.isArray(out.invites)) out.invites = [];
     if (out.invite && !out.invites.some((e) => e.invite.id === out.invite.id)) out.invites.push({ invite: out.invite, answer: out.answer, seenAt: Date.now() });
+    if (!Array.isArray(out.quicks)) out.quicks = [];
+    out.quicks = out.quicks.filter((q) => q && q.id && inviteEnd(q) > Date.now() - 7 * 86400000);
     // Invites whose dates ended more than a week ago drop off.
     out.invites = out.invites.filter((e) => e && e.invite && inviteEnd(e.invite) > Date.now() - 7 * 86400000);
     if (out.invite && !out.invites.some((e) => e.invite.id === out.invite.id)) { out.invite = null; out.view = "organize"; }
@@ -350,6 +354,7 @@
     sessionStorage.removeItem(TOKEN_KEY);
     orgPicker.forget();
     attPicker.forget();
+    quickPicker.forget();
     $("drive-offer").hidden = true;
     renderAuth();
     renderAll();
@@ -607,7 +612,7 @@
    * o: { box, btn, status, plan(), picks(), setPicks(arr), idle }
    */
   function makePicker(o) {
-    let busy = null, timer = null;
+    let busy = null, timer = null, lastOpen = [];
     const clash = (a, b) => !!busy && a >= busy.cover[0] && b <= busy.cover[1] && busy.busy.some(([x, y]) => x < b && y > a);
 
     function render() {
@@ -618,7 +623,7 @@
       const sel = new Set(o.picks());
       const tz = plan.tz, blocks = plan.startMode === "blocks", movie = plan.startMode === "movie", now = Date.now();
       let clashes = 0;
-      const open = []; // every block that can be picked (upcoming, not clashing)
+      const open = lastOpen = []; // every block that can be picked (upcoming, not clashing)
       const all = el("button", "btn mini select-all");
       all.type = "button";
       const syncAll = () => {
@@ -663,7 +668,8 @@
             const { key, a, b } = x;
             const chip = el("button", "chip" + (sel.has(key) ? " on" : ""));
             chip.type = "button";
-            chip.textContent = movie ? showLabel(x) : blocks ? `${fmtMin(a)}–${fmtMin(b)}` : fmtMin(a);
+            chip.textContent = movie ? showLabel(x) : blocks && !plan.quick ? `${fmtMin(a)}–${fmtMin(b)}` : fmtMin(a);
+            if (plan.quick && tz !== browserTz) chip.textContent += ` (${localStart(d, a, tz)} your time)`;
             if (movie) chip.title = `${theaterName(plan, g)}, ${fmtMin(a)}–${fmtMin(b)}`;
             if (clash(zonedToUtc(d, a, tz), zonedToUtc(d, b, tz))) {
               chip.disabled = true;
@@ -694,7 +700,7 @@
         const p = el("p", "hint");
         p.textContent = movie ? (plan.movie ? "No upcoming showings at the chosen theaters on these days." : "Find showtimes above, then tap the showings you could make.") : "No upcoming days in this plan.";
         box.append(p);
-      } else if (open.length) {
+      } else if (open.length && !o.noAll) {
         const bar = el("div", "pick-bar");
         bar.append(all);
         box.prepend(bar);
@@ -738,7 +744,15 @@
       /** The plan changed: re-check quietly if we'd checked before. */
       replan() { if (busy && hasToken()) { clearTimeout(timer); timer = setTimeout(() => check(true), 600); } },
       forget() { busy = null; },
+      /** The blocks last drawn that can be picked: upcoming and not clashing. */
+      open: () => [...lastOpen],
     };
+  }
+  /** A start in this browser's time zone: "1pm", or "Thu 1am" when it lands on another day. */
+  function localStart(d, m, tz) {
+    const t = zonedToUtc(d, m, tz), here = partsIn(browserTz, t);
+    const other = here.day !== Number(d.slice(8));
+    return `${other ? fmt(t, browserTz, { weekday: "short" }) + " " : ""}${fmtMin((here.hour % 24) * 60 + here.minute)}`;
   }
 
   const orgPicker = makePicker({
@@ -904,6 +918,7 @@
       blocks: Array.isArray(x.x) && x.x.length ? x.x.map(Number).filter((n) => n >= 0 && n < 1440).slice(0, 24) : defaultPlan().blocks,
       id: String(x.i || "").split(".")[0], ref: String(x.i || "").slice(0, 40),
       from: String(x.f || "").slice(0, 80), fromEmail: String(x.oe || "").slice(0, 200), fromPhone: normalizePhone(x.op),
+      quick: x.q === 1, // a quick reply: "which of these works?" rather than a summons
       w: typeof x.w === "string" ? x.w.slice(0, 20) : "", wn: String(x.wn || "").slice(0, 80),
     };
   }
@@ -914,6 +929,7 @@
     const enc = busy.map(([a, b]) => `${(Math.floor(a / MIN) - s).toString(36)}.${(Math.ceil(b / MIN) - Math.floor(a / MIN)).toString(36)}`).join(",");
     const payload = { v: 1, n: answer.name, s, d: Math.floor(cover[1] / MIN), b: enc, h: 1 };
     if (invite.w) payload.w = invite.w;
+    if (invite.quick) payload.q = 1;
     if (invite.ref) payload.i = invite.ref;
     return `${baseUrl()}#r=${b64e(payload)}`;
   }
@@ -933,13 +949,17 @@
       name: String(x.n || "Someone").trim().slice(0, 80) || "Someone",
       email: String(x.e || "").slice(0, 200), phone: normalizePhone(x.p), // older links carried these
       w: typeof x.w === "string" ? x.w : "", planId: ref.split(".")[0], sig: ref.split(".")[1] || "",
-      busy: mergeIntervals(busy), cover: [x.s * MIN, x.d * MIN], manual: x.h === 1,
+      busy: mergeIntervals(busy), cover: [x.s * MIN, x.d * MIN], manual: x.h === 1, quick: x.q === 1,
     };
   }
 
   function addResponse(text) {
     try {
       const r = parseResponse(text);
+      if (r.quick) {
+        if (addQuickAnswer(r)) return { ok: true, quick: true, msg: "" };
+        throw new Error(`${r.name} answered a quick reply that isn't on this device. Open the link on the phone or computer you sent it from.`);
+      }
       let p = (r.w && state.people.find((q) => q.id === r.w))
         || state.people.find((q) => normName(q.name) === normName(r.name))
         || (r.email && state.people.find((q) => (q.calEmail || "").toLowerCase() === r.email.toLowerCase()));
@@ -1065,14 +1085,17 @@
   }
 
   function showView(v) {
-    const attend = v === "attend";
-    $("organize").hidden = attend;
-    $("tabs").hidden = attend;
+    const attend = v === "attend", isQuick = v === "quick";
+    if (!isQuick) quick = null;
+    $("quick").hidden = !isQuick;
+    $("organize").hidden = attend || isQuick;
+    $("tabs").hidden = attend || isQuick;
     $("attend").hidden = !attend;
-    if (attend) $("drive-offer").hidden = true;
-    $("auth").hidden = attend; // attendees get their own "Check my Google Calendar" button
-    document.body.classList.toggle("attending", attend);
+    if (attend || isQuick) $("drive-offer").hidden = true;
+    $("auth").hidden = attend || isQuick; // attendees get their own "Check my Google Calendar" button
+    document.body.classList.toggle("attending", attend || isQuick);
     $("preview-bar").hidden = !preview;
+    if (isQuick) { renderQuick(); return; }
     renderSwitchBars(v);
     if (attend) renderAttend();
     else { renderPlanInputs(); renderAll(); setTab(tab); }
@@ -1119,7 +1142,7 @@
     }
     box.replaceChildren(head, ul);
   }
-  const currentView = () => (preview || (state.view === "attend" && state.invite) ? "attend" : "organize");
+  const currentView = () => (quick ? "quick" : preview || (state.view === "attend" && state.invite) ? "attend" : "organize");
 
   /* ---------------- Rendering: organizer ---------------- */
 
@@ -1156,6 +1179,7 @@
 
   function renderAll() {
     if (currentView() === "attend") { renderAttend(); return; }
+    if (currentView() === "quick") { quickPicker.render(); return; }
     orgPicker.render();
     renderOfferNote();
     warmInviteLinks();
@@ -1507,6 +1531,7 @@
       const at = where.length > 2 ? `${where.length} theaters` : where.join(" or ");
       return `${dows.length === 7 ? "Showtimes" : days}${range ? `, ${range}` : ""}${at ? ` at ${at}` : ""}${p.tz !== browserTz ? ` · times in ${p.tz.replace(/_/g, " ")}` : ""}`;
     }
+    if (p.quick) return `${hrs.replace("1-hour", "1 hour").replace("-hour", " hours")}${p.tz !== browserTz ? ` · times in ${p.tz.replace(/_/g, " ")}` : ""}`;
     return `${days}${range ? `, ${range}` : ""} · ${hrs} sessions${p.tz !== browserTz ? ` · times in ${p.tz.replace(/_/g, " ")}` : ""}`;
   }
 
@@ -1514,6 +1539,7 @@
     const { invite: inv, answer } = att();
     if (!inv) return;
     const from = inv.from || "the organizer";
+    $("att-eyebrow").textContent = inv.quick ? "Times from" : "A summons from";
     $("att-from").textContent = inv.from || "a friend";
     $("att-title").textContent = planTitle(inv);
     $("att-when").textContent = describePlan(inv);
@@ -1527,7 +1553,8 @@
       const when = st.at ? ` on ${fmt(Date.parse(st.at), inv.tz, { weekday: "long", month: "short", day: "numeric" })}` : "";
       $("att-cancelled").textContent = `${inv.from || "The organizer"} cancelled this plan${when}. There's nothing to answer.`;
     }
-    $("att-pick-hint").textContent = inv.startMode === "movie" ? "Tap every showing you could make:" : "Tap every block you could play:";
+    $("sharecal-way").hidden = !!inv.quick; // a tap answers a quick reply; no calendar sharing needed
+    $("att-pick-hint").textContent = inv.quick ? "Tap every time that works:" : inv.startMode === "movie" ? "Tap every showing you could make:" : "Tap every block you could play:";
     $("att-name").value = answer.name || "";
     $("att-email").value = answer.email || "";
     $("att-send").textContent = inv.from ? `Send to ${inv.from}` : "Send";
@@ -1547,7 +1574,7 @@
     if (!name) { showBanner(`Add your name so ${inv.from || "the organizer"} knows who's answering.`, "error"); $("att-name").focus(); return; }
     answer.name = name;
     const n = picksToBusy(inv, answer.picks).n;
-    if (!n) { showBanner(inv.startMode === "movie" ? "Tap at least one showing you could make." : "Tap at least one block you could play.", "error"); return; }
+    if (!n) { showBanner(inv.startMode === "movie" ? "Tap at least one showing you could make." : inv.quick ? "Tap at least one time that works." : "Tap at least one block you could play.", "error"); return; }
     const long = responseLink(inv, answer);
     $("att-link").value = shortNow(long) || long;
     if (preview) { showBanner(`Preview: this would open Messages to ${inv.from || "you"} with ${n} block${n === 1 ? "" : "s"} and the reply link. Nothing was sent.`); return; }
@@ -1555,10 +1582,11 @@
     save();
     renderAttend();
     if (!inv.fromPhone) $("att-copy-way").open = true;
-    const can = inv.startMode === "movie" ? `I can make ${n} of the showings for ${planTitle(inv)}` : `I can play ${planTitle(inv)} in ${n} of the blocks`;
+    const chosen = new Set(answer.picks);
+    const can = inv.quick ? `${sayTimes(planSlots(inv).filter((x) => chosen.has(x.key)), inv.tz)} works` : inv.startMode === "movie" ? `I can make ${n} of the showings for ${planTitle(inv)}` : `I can play ${planTitle(inv)} in ${n} of the blocks`;
     withShort(long, (link) => {
       $("att-link").value = link;
-      openSms(smsHref(inv.fromPhone ? [inv.fromPhone] : [], `${name} here: ${can}. Tap to add my answer to Mentat:\n\n${link}`));
+      openSms(smsHref(inv.fromPhone ? [inv.fromPhone] : [], `${inv.quick ? "" : `${name} here: `}${can}. Tap to add my answer to Mentat:\n\n${link}`));
     });
   }
 
@@ -1738,6 +1766,11 @@
   function openInvite(x) {
     const inv = planFromPayload(x);
     if (inv.id && inv.id === state.plan.id) { startPreview(); return; }
+    if (inv.id && state.quicks.some((q) => q.id === inv.id)) { // our own quick reply, tapped in the text we sent
+      openQuick();
+      showBanner("This is a reply you sent. It's in the list below; their answer will show up there.");
+      return;
+    }
     syncActiveInvite();
     const prev = state.invites.find((e) => e.invite.id === inv.id);
     // The same plan opened again keeps its answer, unless the link is for someone else or the plan changed.
@@ -1850,9 +1883,11 @@
       state.view = "organize";
       save();
       const r = addResponse(h);
-      tab = "summoned";
-      showView("organize");
-      showBanner(r.msg, r.ok ? "" : "error");
+      if (!r.quick) {
+        tab = "summoned";
+        showView("organize");
+        showBanner(r.msg, r.ok ? "" : "error");
+      }
     }
     if (h) history.replaceState(null, "", baseUrl());
   }
@@ -1961,7 +1996,8 @@
       let text = $("link-input").value.trim();
       try { text = await expandPasted(text); } catch (err) { showBanner(err.message, "error"); return; }
       const r = addResponse(text);
-      showBanner(r.msg, r.ok ? "" : "error");
+      if (!r.quick) showBanner(r.msg, r.ok ? "" : "error");
+      if (r.quick) { $("link-input").value = ""; return; }
       if (r.ok) { $("link-input").value = ""; renderAll(); }
     });
     $("add-email-form").addEventListener("submit", (e) => {
@@ -2004,7 +2040,7 @@
     $("load-demo").addEventListener("click", loadDemo);
     const startOver = () => {
       if (!confirm("Remove everyone, their answers and your picks, and start a new plan?")) return;
-      const keep = { me: state.me, drive: state.drive, invites: state.invites, invite: null }; // a new plan gets a new sheet; invites stay
+      const keep = { me: state.me, drive: state.drive, invites: state.invites, invite: null, quicks: state.quicks, ours: state.ours }; // a new plan gets a new sheet; invites stay
       state = { ...freshState(), ...keep };
       sheetDirty = false;
       store();
@@ -2050,6 +2086,7 @@
     $("back-to-plan").addEventListener("click", toOwnPlan);
 
 
+    initQuick();
     window.addEventListener("hashchange", handleHash);
     // Opened without a link (from the home screen, say): an organizer lands on their own plan,
     // not on a friend's invite they answered earlier.
@@ -2266,6 +2303,405 @@
     }
     return [...out].sort((a, b) => a - b);
   }
+  /* ---------------- Quick reply ---------------- */
+
+  /* Someone texts "Is there a time that might work?" Paste it, and Mentat works out who, what and
+   * when, offers times (minus calendar clashes), and drafts an answer with a link they can tap.
+   * The message is read here in the browser by the plain rules below: it's never sent or saved.
+   * Quick replies are kept apart from the organizer's plan (state.quicks), so neither disturbs the other. */
+
+  const QUICK_KINDS = [ // [what to look for, title, minutes]; the first match wins
+    [/\bvideo ?(?:chat|call)|\bface ?time\b|\bzoom\b|\bskype\b/i, "Video chat", 30],
+    [/\bphone call\b|\bcall\b/i, "Phone call", 30],
+    [/\bplay ?-?date\b/i, "Playdate", 120],
+    [/\bminecraft\b/i, "Minecraft", 60],
+    [/\broblox\b/i, "Roblox", 60],
+    [/\bmovies?\b/i, "Movie", 150],
+    [/\bbreakfast\b/i, "Breakfast", 60],
+    [/\blunch\b/i, "Lunch", 60],
+    [/\bdinner\b/i, "Dinner", 90],
+    [/\bcoffee\b/i, "Coffee", 60],
+    [/\b(?:playground|park)\b/i, "Park", 120],
+    [/\bswim(?:ming)?\b|\bpool\b/i, "Swimming", 120],
+    [/\bsledding\b/i, "Sledding", 120],
+    [/\bhomework\b|\bstudy\b/i, "Homework", 60],
+    [/\bpractice\b/i, "Practice", 60],
+    [/\bplay\b|\bhang ?out\b|\bcome over\b/i, "Playdate", 120],
+    [/\bchat\b|\btalk\b|\bcatch up\b/i, "Chat", 30],
+  ];
+  const NOT_NAMES = new Set(("a about after all also am an and any anytime are as at be but by can christmas chanukah could day did do does easter eid eve "
+    + "facetime for free friday from good google had hanukkah happy has have he hello her hey hi him his hope how i i'd i'll i'm i've if in is it it's "
+    + "just kwanzaa let let's lol look love maybe me minecraft monday morning mr mrs ms my new no not oh ok okay on or our please ps roblox saturday she "
+    + "skype so some sorry sunday switch thank thanks thanksgiving that that's the their then there these they this those thursday time to today tomorrow "
+    + "tonight tuesday was we wednesday week weekend well were what what's when where which who why will wii would xbox year yes you your zoom dear "
+    + "january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec "
+    + "mon tue tues wed thu thur thurs fri sat sun afternoon evening dad mom mum grandma grandpa quick wondering looking hoping sounds great").split(" "));
+  const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const minToHhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const listOr = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} or ${a[a.length - 1]}`);
+
+  /** Who's asking (them) and who they're asking for (us). `ours`: names on our side of earlier replies. */
+  function readNames(text, ours) {
+    const mine = normName(state.me.name).split(" ")[0];
+    const greeted = new Set([...text.matchAll(/\b(?:hi|hey|hello|dear)[ ,]+(\p{Lu}[\p{L}'’-]+)/giu)].map((m) => normName(m[1])));
+    const found = new Map(); // name → { them, us }
+    for (const m of text.matchAll(/(?<![\p{L}'’])\p{Lu}[\p{L}-]+(?:['’]\p{Lu}\p{L}+)?/gu)) {
+      const name = m[0], key = name.toLowerCase();
+      const before = text.slice(0, m.index), after = text.slice(m.index + name.length);
+      if (NOT_NAMES.has(key) || key === mine || greeted.has(key) || (name.length > 1 && name === name.toUpperCase())) continue;
+      if (/^\s*[!.]*\s*$/.test(after) && /[.!?\n]\s*[-–—]?\s*$/.test(before)) continue; // a signature
+      const f = found.get(name) || { them: 0, us: 0 };
+      if (/^(?:['’]d|\s+(?:would|wants?|wanted|is (?:asking|hoping|dying|begging|excited)|has been|keeps|misses|asked|was|really|and I))\b/i.test(after)) f.them += 2;
+      if (/\b(?:can|could|would|does|is|will|might)\s+$/i.test(before)) f.us += 2;
+      if (/\b(?:with|see|to|for)\s+$/i.test(before)) f.us += 1;
+      found.set(name, f);
+    }
+    const names = [...found.keys()].slice(0, 6);
+    if (!names.length) return { us: "", them: "" };
+    const known = names.find((n) => ours.includes(normName(n)));
+    const us = known || [...names].sort((a, b) => (found.get(b).us - found.get(b).them) - (found.get(a).us - found.get(a).them))[0];
+    const them = names.filter((n) => n !== us).sort((a, b) => (found.get(b).them - found.get(b).us) - (found.get(a).them - found.get(a).us))[0] || "";
+    // A lone name that's clearly the one asking belongs on their side.
+    if (!them && !known && found.get(us).them > found.get(us).us) return { us: "", them: us };
+    return { us, them };
+  }
+
+  /** Which days: { startDate, days, dows }. */
+  function readDays(text, today) {
+    const t = text.toLowerCase(), dow = dayOfWeek(today), every = [0, 1, 2, 3, 4, 5, 6];
+    const toSunday = (7 - dow) % 7;
+    const md = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?\b/) || null;
+    const sl = md ? null : t.match(/\b(1[0-2]|0?[1-9])\/(3[01]|[12]\d|0?[1-9])\b/);
+    if (md || sl) {
+      const mo = md ? MONTHS.indexOf(md[1]) + 1 : Number(sl[1]), d = Number(md ? md[2] : sl[2]);
+      const y = Number(today.slice(0, 4));
+      const iso = (yr) => new Date(Date.UTC(yr, mo - 1, d)).toISOString().slice(0, 10);
+      if (d >= 1 && Number(iso(y).slice(8)) === d) return { startDate: iso(y) >= today ? iso(y) : iso(y + 1), days: 1, dows: every };
+    }
+    const next = /\bnext week(?!end)/.test(t);
+    let startDate = next ? addDays(today, toSunday + 1) : today;
+    let days = 7, dows = every;
+    if (!next && /\bthis week(?!end)/.test(t)) days = Math.max(toSunday + 1, 2);
+    const named = every.filter((d) => new RegExp(`\\b${["sun(?:day)?", "mon(?:day)?", "tue(?:s|sday)?", "wed(?:nesday)?", "thu(?:r|rs|rsday)?", "fri(?:day)?", "sat(?:urday)?"][d]}s?\\b`).test(t));
+    if (/\bnext weekend\b/.test(t)) { startDate = addDays(today, toSunday + 1); days = 7; dows = [6, 0]; }
+    else if (/\bweekend\b/.test(t)) { days = toSunday + 1; dows = [6, 0]; }
+    else if (named.length) { days = 7; dows = named; }
+    else if (/\b(?:tomorrow|tmrw)\b/.test(t)) { startDate = addDays(today, 1); days = 1; }
+    else if (/\b(?:today|tonight)\b/.test(t)) days = 1;
+    return { startDate, days, dows };
+  }
+
+  /** Between which hours, in minutes: [from, to]. */
+  function readHours(text, duration) {
+    const t = text.toLowerCase().replace(/\bnoon\b/g, "12pm");
+    const at = (word) => {
+      const m = t.match(new RegExp(`\\b(?:${word}) (\\d{1,2})(?::(\\d{2}))?\\s*([ap])?\\.?(?:m\\b)?(?!\\s*(?:/|min|hour|hr|year))`));
+      if (!m || Number(m[1]) < 1 || Number(m[1]) > 12) return null;
+      const h = Number(m[1]) % 12;
+      return (m[3] === "p" || (!m[3] && (h === 0 || h <= 7)) ? h + 12 : h) * 60 + Number(m[2] || 0);
+    };
+    let from = 540, to = 1140;
+    if (/\bafter school\b/.test(t)) [from, to] = [900, 1140];
+    else if (/\bmornings?\b/.test(t) && !/\bgood morning\b/.test(t)) [from, to] = [480, 720];
+    else if (/\bafternoons?\b/.test(t) && !/\bgood afternoon\b/.test(t)) [from, to] = [720, 1080];
+    else if (/\b(?:evenings?|tonight)\b/.test(t) && !/\bgood evening\b/.test(t)) [from, to] = [1020, 1260];
+    const after = at("after|from"), before = at("before|by|until"), exact = at("at|around|about");
+    if (exact !== null) [from, to] = [exact - 60, exact + 60 + duration];
+    if (after !== null) { from = after; if (to <= after) to = after + 180; }
+    if (before !== null) { to = before; if (from >= before) from = before - 240; }
+    from = clamp(from, 0, 1380);
+    return [from, clamp(Math.max(to, from + duration), 60, 1439)];
+  }
+
+  function readMessage(text) {
+    const kind = QUICK_KINDS.find(([re]) => re.test(text));
+    let duration = kind ? kind[2] : 60;
+    const len = text.toLowerCase().match(/\b(\d{1,2}(?:\.5)?|an|one|two|three)[ -]?(hours?|hrs?|minutes?|mins?)\b/);
+    if (/\bhalf (?:an )?hour\b/i.test(text)) duration = 30;
+    else if (len) {
+      const n = { an: 1, one: 1, two: 2, three: 3 }[len[1]] || Number(len[1]);
+      const want = n * (/^h/.test(len[2]) ? 60 : 1);
+      duration = QUICK_LENGTHS.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a));
+    }
+    const [from, to] = readHours(text, duration);
+    return { ...readNames(text, state.ours || []), what: kind ? kind[1] : "Get together", duration, from, to, ...readDays(text, todayIn(browserTz)) };
+  }
+  const QUICK_LENGTHS = [15, 30, 45, 60, 90, 120, 150, 180, 240];
+
+  const freshQuick = () => ({
+    id: newId("q"), us: "", them: "", what: "", duration: 60, startDate: todayIn(browserTz), days: 7, dows: [0, 1, 2, 3, 4, 5, 6],
+    from: 540, to: 1140, tz: browserTz, picks: [], at: 0, resp: null, confirmed: "",
+  });
+  let quick = null; // the quick reply on screen (null: another screen is showing)
+  let quickText = null; // the drafted words if they've been edited by hand, else null
+
+  /** A quick reply as a plan, so invites, the picker and answers all work as they do for game nights. */
+  function quickPlan(q, offered) {
+    const blocks = [];
+    for (let m = q.from; m + q.duration <= q.to; m += 60) blocks.push(m);
+    const kids = [q.them, q.us].filter(Boolean).join(" & ");
+    return {
+      ...defaultPlan(), id: q.id, title: `${q.what || "Get together"}${kids ? `: ${kids}` : ""}`, startDate: q.startDate, days: q.days,
+      daysOfWeek: q.dows, duration: q.duration, tz: q.tz, startMode: "blocks", blocks, only: offered ? q.picks : null, quick: true,
+    };
+  }
+  /** The picks that still exist and are still ahead, in order. */
+  const quickSlots = (q) => planSlots(quickPlan(q, true)).filter((x) => zonedToUtc(x.d, x.a, q.tz) > Date.now());
+  function quickLink(q) {
+    const p = quickPlan(q), slots = quickSlots(q);
+    const x = {
+      q: 1, t: p.title, s: p.startDate, n: p.days, d: p.duration, z: p.tz, k: p.daysOfWeek.reduce((m, d) => m | (1 << d), 0), m: "b",
+      x: [...new Set(slots.map((s) => s.a))], o: slots.map((s) => `${s.d.replace(/-/g, "")}.${s.a.toString(36)}`).join(","),
+      i: `${p.id}.${planSig(p)}`, f: state.me.name || "",
+    };
+    if (state.me.phone) x.op = state.me.phone;
+    if (q.them) x.wn = q.them;
+    return `${baseUrl()}#p=${b64e(x)}`;
+  }
+
+  /** "Wed at 4pm or 5pm, or Sat at 10am"; days more than six ahead get their date. */
+  function sayTimes(slots, tz) {
+    const byDay = new Map();
+    for (const x of slots) byDay.set(x.d, [...(byDay.get(x.d) || []), x]);
+    const far = addDays(todayIn(tz), 6);
+    const parts = [...byDay].map(([d, l]) => `${fmt(zonedToUtc(d, 720, tz), tz, d > far ? { weekday: "short", month: "short", day: "numeric" } : { weekday: "short" })} at ${listOr(l.map((x) => fmtMin(x.a)))}`);
+    if (parts.length > 1 && [...byDay.values()].some((l) => l.length > 1)) return `${parts.slice(0, -1).join(", ")}, or ${parts[parts.length - 1]}`;
+    return listOr(parts);
+  }
+  function quickDraft(q) {
+    const slots = quickSlots(q);
+    if (!slots.length) return "";
+    return `${q.us || "We"} could do ${sayTimes(slots, q.tz)}. Tap whatever works${q.them ? ` for ${q.them}` : ""}:`;
+  }
+
+  const quickPicker = makePicker({
+    box: "quick-days", btn: "quick-cal-check", status: "quick-cal-status", noAll: true,
+    idle: "Optional: grays out times that clash with your calendar.",
+    plan: () => quick && quickPlan(quick),
+    picks: () => (quick ? quick.picks : []),
+    setPicks: (v) => { if (quick) { quick.picks = v; renderQuickDraft(); } },
+  });
+
+  /** Up to three times on different days, near when kids tend to be free: 4pm on weekdays, 10am on weekends. */
+  function suggestQuick() {
+    const best = new Map();
+    for (const key of quickPicker.open()) {
+      const [d, m] = key.split("|");
+      const off = Math.abs(Number(m) - ([0, 6].includes(dayOfWeek(d)) ? 600 : 960));
+      if (!best.has(d) || off < best.get(d).off) best.set(d, { key, off });
+    }
+    const days = [...best.values()], n = Math.min(3, days.length);
+    quick.picks = n < 3 ? days.map((x) => x.key) : [0, Math.floor((days.length - 1) / 2), days.length - 1].map((i) => days[i].key);
+    quickPicker.render();
+    renderQuickDraft();
+    if (!n) showBanner("There's no open time in those hours. Try more days or longer hours.", "error");
+  }
+
+  function openQuick(q) {
+    quick = q || freshQuick();
+    quickText = null;
+    $("quick-msg").value = "";
+    showView("quick");
+    window.scrollTo({ top: 0 });
+  }
+  function closeQuick() {
+    quick = null;
+    hideBanner();
+    showView("organize");
+  }
+  function onQuickMessage() {
+    const text = $("quick-msg").value.trim();
+    if (!text) return;
+    quick = { ...freshQuick(), ...readMessage(text) };
+    quickText = null;
+    renderQuick();
+  }
+  function onQuickField() {
+    const time = (id, was) => ($(id).value ? hhmmToMin($(id).value) : was);
+    quick.us = $("quick-us").value.trim();
+    quick.them = $("quick-them").value.trim();
+    quick.what = $("quick-what").value.trim();
+    quick.duration = Number($("quick-duration").value);
+    quick.startDate = $("quick-start").value || quick.startDate;
+    quick.days = clamp(Number($("quick-num-days").value) || 1, 1, 30);
+    quick.from = time("quick-from", quick.from);
+    quick.to = time("quick-to", quick.to);
+    renderQuickSlots();
+  }
+  function renderQuickSlots() {
+    const valid = new Set(planSlots(quickPlan(quick)).map((x) => x.key));
+    quick.picks = quick.picks.filter((k) => valid.has(k));
+    quickPicker.render();
+    quickPicker.replan();
+    renderQuickDraft();
+  }
+  function renderQuickDraft() {
+    const text = quickText !== null ? quickText : quickDraft(quick);
+    $("quick-draft").value = text;
+    $("quick-draft").placeholder = "Pick a time or two above and Mentat writes this for you.";
+    const none = !quickSlots(quick).length;
+    $("quick-copy").disabled = none;
+    $("quick-share").disabled = none;
+    $("quick-share").hidden = !navigator.share;
+    $("quick-copy").textContent = "Copy reply";
+    $("quick-redraft").hidden = quickText === null;
+  }
+  function renderQuick() {
+    const q = quick;
+    $("quick-us").value = q.us;
+    $("quick-them").value = q.them;
+    $("quick-what").value = q.what;
+    $("quick-duration").value = String(q.duration);
+    $("quick-start").value = q.startDate;
+    $("quick-num-days").value = q.days;
+    $("quick-from").value = minToHhmm(q.from);
+    $("quick-to").value = minToHhmm(q.to);
+    for (const b of $("quick-dow").querySelectorAll("button")) {
+      const on = q.dows.includes(Number(b.dataset.d));
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    }
+    $("quick-name").value = state.me.name || "";
+    $("quick-phone").value = state.me.phone || "";
+    renderQuickSlots();
+    renderQuickList();
+  }
+
+  /** The reply is going out: remember it, so the answer has somewhere to land. */
+  function rememberQuick() {
+    quick.at = Date.now();
+    state.quicks = [quick, ...state.quicks.filter((x) => x.id !== quick.id)].slice(0, 30);
+    const mine = normName(quick.us);
+    if (mine) state.ours = [mine, ...(state.ours || []).filter((n) => n !== mine)].slice(0, 10);
+    store();
+    renderQuickList();
+  }
+  const quickMessage = () => shorten(quickLink(quick)).then((link) => `${$("quick-draft").value.trim()}\n\n${link}`);
+  async function copyQuick() {
+    rememberQuick();
+    await copyWhenReady(quickMessage());
+    $("quick-copy").textContent = "Copied ✓";
+    showBanner("Copied. Paste it into your conversation; when they tap a time, their answer comes back to you as a text.");
+  }
+  async function shareQuick() {
+    rememberQuick();
+    const text = await quickMessage();
+    try { await navigator.share({ text }); } catch (e) {
+      if (e.name !== "AbortError") showBanner("Couldn't open sharing here. Use Copy reply instead.", "error");
+    }
+  }
+
+  /** The offered times that an answer says yes to. */
+  const quickYes = (q) => (q.resp ? planSlots(quickPlan(q, true)).filter((x) => freeIn(q.resp, zonedToUtc(x.d, x.a, q.tz), zonedToUtc(x.d, x.b, q.tz)) === true) : []);
+  function addQuickAnswer(r) {
+    const q = state.quicks.find((x) => x.id === r.planId);
+    if (!q) return false;
+    q.resp = { name: r.name, busy: r.busy, cover: r.cover, at: Date.now() };
+    q.confirmed = "";
+    store();
+    openQuick();
+    const n = quickYes(q).length;
+    showBanner(n ? `${r.name} answered ✓ Pick the time below to settle it.` : `${r.name} answered, but for times you've since changed.`);
+    return true;
+  }
+  function quickCalLink(q, x) {
+    const z = (t) => new Date(t).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+    return `https://calendar.google.com/calendar/render?${new URLSearchParams({
+      action: "TEMPLATE", text: quickPlan(q).title, dates: `${z(zonedToUtc(x.d, x.a, q.tz))}/${z(zonedToUtc(x.d, x.b, q.tz))}`, ctz: q.tz,
+    })}`;
+  }
+  function renderQuickList() {
+    const list = state.quicks, box = $("quick-list");
+    box.hidden = !list.length;
+    if (!list.length) return;
+    const head = el("div", "invites-head");
+    head.textContent = "Your quick replies";
+    const ul = el("ul", "invite-list");
+    for (const q of list) {
+      const li = el("li", "quick-row"), top = el("div", "invite-row"), text = el("div", "invite-text");
+      const t = el("strong"), sub = el("small");
+      t.textContent = quickPlan(q).title;
+      const yes = quickYes(q);
+      const done = yes.find((x) => x.key === q.confirmed);
+      sub.textContent = done ? `Set for ${sayTimes([done], q.tz)}` : yes.length ? `${q.resp.name} can do:` : q.resp ? `${q.resp.name} answered for other times` : `Waiting for an answer · offered ${sayTimes(planSlots(quickPlan(q, true)), q.tz)}`;
+      text.append(t, sub);
+      const x = el("button", "x");
+      x.type = "button";
+      x.textContent = "×";
+      x.setAttribute("aria-label", `Remove ${quickPlan(q).title}`);
+      x.addEventListener("click", () => { state.quicks = state.quicks.filter((y) => y !== q); store(); renderQuickList(); });
+      top.append(text, x);
+      li.append(top);
+      const acts = el("div", "btn-row quick-answers");
+      if (done) {
+        const cal = el("a", "btn primary");
+        cal.href = quickCalLink(q, done);
+        cal.target = "_blank";
+        cal.rel = "noopener";
+        cal.textContent = "Add to Google Calendar";
+        const undo = el("button", "btn ghost");
+        undo.type = "button";
+        undo.textContent = "Change";
+        undo.addEventListener("click", () => { q.confirmed = ""; store(); renderQuickList(); });
+        acts.append(cal, undo);
+      } else {
+        for (const y of yes) {
+          const b = el("button", "btn");
+          b.type = "button";
+          b.textContent = sayTimes([y], q.tz);
+          b.addEventListener("click", async () => {
+            q.confirmed = y.key;
+            store();
+            renderQuickList();
+            await copy(`${sayTimes([y], q.tz)} it is!${q.us ? ` ${q.us} is looking forward to it.` : ""}`);
+            showBanner(`Set for ${sayTimes([y], q.tz)}. A note confirming it is copied, ready to paste into your conversation.`);
+          });
+          acts.append(b);
+        }
+      }
+      if (acts.children.length) li.append(acts);
+      ul.append(li);
+    }
+    box.replaceChildren(head, ul);
+  }
+  function initQuick() {
+    const dur = $("quick-duration");
+    for (const m of QUICK_LENGTHS) {
+      const o = el("option");
+      o.value = String(m);
+      o.textContent = m < 60 ? `${m} min` : `${m / 60} hour${m === 60 ? "" : "s"}`;
+      dur.append(o);
+    }
+    $("open-quick").addEventListener("click", () => openQuick());
+    $("quick-back").addEventListener("click", closeQuick);
+    $("quick-msg").addEventListener("input", onQuickMessage);
+    for (const id of ["quick-us", "quick-them", "quick-what"]) $(id).addEventListener("input", onQuickField);
+    for (const id of ["quick-duration", "quick-start", "quick-num-days", "quick-from", "quick-to"]) $(id).addEventListener("change", onQuickField);
+    $("quick-swap").addEventListener("click", () => {
+      [quick.us, quick.them] = [quick.them, quick.us];
+      renderQuick();
+    });
+    for (const b of $("quick-dow").querySelectorAll("button")) {
+      b.addEventListener("click", () => {
+        const d = Number(b.dataset.d), set = new Set(quick.dows);
+        if (set.has(d)) { if (set.size > 1) set.delete(d); } else set.add(d);
+        quick.dows = [...set];
+        renderQuick();
+      });
+    }
+    $("quick-suggest").addEventListener("click", suggestQuick);
+    $("quick-cal-check").addEventListener("click", async () => {
+      await quickPicker.check();
+      if (quick) { $("quick-name").value = state.me.name || ""; renderQuickDraft(); }
+    });
+    $("quick-draft").addEventListener("input", () => { quickText = $("quick-draft").value; $("quick-redraft").hidden = false; });
+    $("quick-redraft").addEventListener("click", () => { quickText = null; renderQuickDraft(); });
+    const me = () => { state.me = { ...state.me, name: $("quick-name").value.trim(), phone: normalizePhone($("quick-phone").value) }; store(); };
+    for (const id of ["quick-name", "quick-phone"]) $(id).addEventListener("input", me);
+    $("quick-copy").addEventListener("click", copyQuick);
+    $("quick-share").addEventListener("click", shareQuick);
+  }
+
   /* ---------------- Cancelling a plan ---------------- */
 
   /* A small service at aswartzell.net records which plans were cancelled. Each plan has a secret key
@@ -2335,7 +2771,7 @@
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         planStatus.set(inv.id, d && d.status ? d : null);
-        if (d && d.status === "cancelled") { if (currentView() === "attend") renderAttend(); renderSwitchBars(currentView()); }
+        if (d && d.status === "cancelled") { if (currentView() === "attend") renderAttend(); if (!quick) renderSwitchBars(currentView()); }
       })
       .catch(() => planStatus.set(inv.id, null)); // can't tell: let them answer
   }
